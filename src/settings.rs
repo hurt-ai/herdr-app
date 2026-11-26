@@ -384,6 +384,9 @@ pub struct Person {
     /// The terminals' bold text weight, 100 to 900.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_weight_bold: Option<u16>,
+    /// How much glyph strokes are thickened, 0 to 255; unset follows macOS.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_thicken_strength: Option<u8>,
     /// Enable programming ligatures in terminal fonts.
     pub font_ligatures: bool,
     /// Cell height multiplier, 0.8..2.
@@ -467,6 +470,7 @@ impl Default for Person {
             font_size: None,
             font_weight: None,
             font_weight_bold: None,
+            font_thicken_strength: None,
             font_ligatures: false,
             terminal_line_height: 1.0,
             terminal_cell_width: 1.0,
@@ -496,6 +500,8 @@ pub struct Settings {
     pub font_weight: u16,
     /// The terminals' bold text weight.
     pub font_weight_bold: u16,
+    /// Glyph thickening, 0 to 255; `None` follows macOS.
+    pub font_thicken_strength: Option<u8>,
     pub font_ligatures: bool,
     /// Cell height multiplier, 0.8..2.
     pub terminal_line_height: f32,
@@ -555,6 +561,7 @@ impl Default for Settings {
             font_size: 14.0,
             font_weight: 500,
             font_weight_bold: 700,
+            font_thicken_strength: None,
             font_ligatures: false,
             terminal_line_height: 1.0,
             terminal_cell_width: 1.0,
@@ -599,6 +606,7 @@ impl Settings {
             font_size: look.font_size.or(person.font_size).unwrap_or(d.font_size),
             font_weight: look.font_weight.or(person.font_weight).unwrap_or(d.font_weight),
             font_weight_bold: look.font_weight_bold.or(person.font_weight_bold).unwrap_or(d.font_weight_bold),
+            font_thicken_strength: person.font_thicken_strength,
             font_ligatures: person.font_ligatures,
             terminal_line_height: look.terminal_line_height.unwrap_or(person.terminal_line_height).clamp(0.8, 2.0),
             terminal_cell_width: look.terminal_cell_width.unwrap_or(person.terminal_cell_width).clamp(0.8, 2.0),
@@ -762,6 +770,8 @@ fn person_text(person: &Person, previous: &str) -> std::io::Result<String> {
 
 /// Installs new settings; returns whether anything changed.
 pub fn set(s: Settings) -> bool {
+    #[cfg(target_os = "macos")]
+    gpui_macos::set_font_thicken_strength(s.font_thicken_strength);
     #[cfg(target_os = "macos")]
     gpui_macos::set_option_as_alt(match s.option_as_alt {
         OptionAsAlt::Auto => None,

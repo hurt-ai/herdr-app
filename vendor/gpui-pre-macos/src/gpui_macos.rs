@@ -53,11 +53,10 @@ pub(crate) use keyboard::*;
 pub(crate) use platform::*;
 pub(crate) use window::*;
 
-#[cfg(feature = "font-kit")]
-pub(crate) use text_system::*;
-
 pub use platform::MacPlatform;
 pub use events::{OptionAsAlt, option_as_alt, set_option_as_alt};
+#[cfg(feature = "font-kit")]
+pub use text_system::{MacTextSystem, set_font_thicken_strength};
 
 trait BoolExt {
     fn to_objc(self) -> BOOL;
