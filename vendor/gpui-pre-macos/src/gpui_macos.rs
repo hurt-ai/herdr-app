@@ -44,6 +44,8 @@ pub(crate) use window::*;
 
 pub use events::{OptionAsAlt, option_as_alt, set_option_as_alt};
 pub use platform::MacPlatform;
+#[cfg(feature = "font-kit")]
+pub use gpui_apple::{AppleTextSystem, set_font_thicken_strength};
 
 trait BoolExt {
     fn to_objc(self) -> Bool;
