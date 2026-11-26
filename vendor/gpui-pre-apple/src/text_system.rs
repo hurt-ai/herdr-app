@@ -51,7 +51,10 @@ use std::{borrow::Cow, char, convert::TryFrom, sync::Arc};
 use {
     core_foundation::base::CFType,
     gpui::{Hsla, Rgba},
-    std::sync::OnceLock,
+    std::sync::{
+        OnceLock,
+        atomic::{AtomicI16, Ordering},
+    },
 };
 
 use crate::open_type::apply_features_and_fallbacks;
@@ -233,14 +236,29 @@ impl PlatformTextSystem for AppleTextSystem {
         // When font smoothing is enabled, CoreGraphics thickens glyph strokes by an amount that
         // depends on the foreground color's luminance. We replicate the logic used by CoreGraphics
         // to select between the different levels of dilation.
+        // HERDR: an explicit strength (0..=255, as Ghostty's font-thicken-strength) wins.
+        let set = THICKEN_STRENGTH.load(Ordering::Relaxed);
+        if set >= 0 {
+            return set as u8;
+        }
         if !font_smoothing_allowed_by_user() {
             return 0;
         }
         let rgba: Rgba = color.into();
         let luminance = 0.2126 * rgba.r + 0.7152 * rgba.g + 0.0722 * rgba.b;
         let level = ((4.0 * luminance) + 0.5).floor() as i32;
-        level.clamp(0, 4) as u8
+        (level.clamp(0, 4) * 255 / 4) as u8
     }
+}
+
+#[cfg(target_os = "macos")]
+static THICKEN_STRENGTH: AtomicI16 = AtomicI16::new(-1);
+
+/// Glyph thickening for every text run, 0..=255 as Ghostty's `font-thicken-strength`:
+/// `None` lets the text color decide, as macOS does.
+#[cfg(target_os = "macos")]
+pub fn set_font_thicken_strength(strength: Option<u8>) {
+    THICKEN_STRENGTH.store(strength.map_or(-1, i16::from), Ordering::Relaxed);
 }
 
 #[cfg(target_os = "macos")]
@@ -515,10 +533,15 @@ impl AppleTextSystemState {
             cx.set_should_subpixel_quantize_fonts(false);
 
             if cfg!(target_os = "macos") && params.dilation > 0 {
-                let luminance = params.dilation as f64 * 0.25;
+                let luminance = params.dilation as f64 / 255.0;
                 cx.set_should_smooth_fonts(true);
                 cx.set_gray_fill_color(luminance, 1.0);
             } else {
+                // HERDR: a set zero is unsmoothed, not left to the macOS default; unset stays as upstream.
+                #[cfg(target_os = "macos")]
+                if THICKEN_STRENGTH.load(Ordering::Relaxed) >= 0 {
+                    cx.set_should_smooth_fonts(false);
+                }
                 cx.set_gray_fill_color(0.0, 1.0);
             }
             self.fonts[params.font_id.0]
