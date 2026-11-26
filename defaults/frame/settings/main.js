@@ -496,6 +496,12 @@ export default class Settings extends View {
     const same = (a, b) => (typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 1e-4 : a === b);
     const own = (key, composed, def) => !same(p[key] ?? def, composed);
     const size = (key, value, d, cx) => this.change((q) => (q[key] = Math.max(8, Math.min(32, (q[key] ?? value) + d))), cx);
+    // CoreGraphics draws four distinct thicknesses; these strengths land on each.
+    const THICKEN = [0, 64, 128, 255];
+    const thicken = (d, cx) => this.change((q) => {
+      const at = THICKEN.findLastIndex((v) => v <= (q.font_thicken_strength ?? 0));
+      q.font_thicken_strength = THICKEN[Math.max(0, Math.min(THICKEN.length - 1, at + d))];
+    }, cx);
     const step = (key, value, d, lo, hi, cx) => this.change((q) => (q[key] = Math.round(Math.max(lo, Math.min(hi, (q[key] ?? value) + d)) * 100) / 100), cx);
     const fontRow = (which, sizeKey, title, family, def, sizeNow) =>
       v_flex()
@@ -546,6 +552,18 @@ export default class Settings extends View {
           "Terminal font weight",
           own("font_weight", s.font_weight, 500) ? "This layout sets its own; yours shows in the others." : `Bold text is ${s.font_weight_bold ?? 700} (font_weight_bold in settings.json).`,
           this.stepper(t, "st-font_weight", `${s.font_weight}`, (_e, cx) => step("font_weight", s.font_weight, -100, 100, 900, cx), (_e, cx) => step("font_weight", s.font_weight, 100, 100, 900, cx)),
+        ),
+      )
+      .child(
+        this.row(
+          t,
+          "Text thickness",
+          s.font_thicken_strength == null ? "Auto: macOS thickens light and colored text more." : "Every glyph: 0 unsmoothed, 1 to 3 thicker (font_thicken_strength in settings.json).",
+          h_flex()
+            .gap(8)
+            .items_center()
+            .child(this.stepper(t, "st-font_thicken_strength", s.font_thicken_strength == null ? "Auto" : `${THICKEN.findLastIndex((v) => v <= s.font_thicken_strength)}`, (_e, cx) => thicken(-1, cx), (_e, cx) => thicken(1, cx)))
+            .child(this.button(t, "st-font_thicken_strength-auto", "Auto", (_e, cx) => this.change((q) => delete q.font_thicken_strength, cx))),
         ),
       )
       .children([
