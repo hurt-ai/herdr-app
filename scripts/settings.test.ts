@@ -388,3 +388,19 @@ test("Settings saves Windows as no distro", async () => {
   expect(view.person).toEqual({ font: "Geist" });
   expect(JSON.parse(disk.raw!)).toEqual({ font: "Geist" });
 });
+
+test("farm: with the keys unset, an .md of this machine goes external and one of another stays in the window", () => {
+  expect(Settings.farmOpening({})).toEqual({ own_md_open: "external", other_md_open: "herdr" });
+});
+
+test("farm: a saved value decides where the .md opens and survives writes of other settings", async () => {
+  const { view, toasts } = await change('{"font_size": 15}', (q) => Settings.farmSet(q, "own_md_open", "herdr"));
+  expect(JSON.parse(disk.raw!)).toEqual({ font_size: 15, own_md_open: "herdr" });
+  expect(Settings.farmOpening(view.person)).toEqual({ own_md_open: "herdr", other_md_open: "herdr" });
+  expect(toasts).toEqual([]);
+});
+
+test("farm: back to a default the key is removed; a value the fork doesn't know is refused", () => {
+  expect(Settings.farmSet({ own_md_open: "herdr" }, "own_md_open", "external")).toEqual({});
+  expect(() => Settings.farmSet({}, "other_md_open", "gedit")).toThrow();
+});

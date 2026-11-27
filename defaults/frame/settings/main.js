@@ -13,6 +13,7 @@ const SECTIONS = [
   { id: "alerts", title: "Alerts", icon: "bell" },
   { id: "updates", title: "Updates", icon: "refresh" },
   { id: "privacy", title: "Privacy", icon: "shield" },
+  { id: "farm", title: "Farm", icon: "server" },
 ];
 
 const LOOKS = { main: "Herdr", terminals: "Terminals", win98: "Herdr 98" };
@@ -27,6 +28,25 @@ const DEFAULT_FONT = "JetBrains Mono";
 const DEFAULT_UI_FONT = "Geist";
 
 export default class Settings extends View {
+  // Where a cmd-clicked `.md` opens. A default stays out of settings.json —
+  // the Rust side serializes its own default away, the same rules as the fields below.
+  static FARM = {
+    own_md_open: { default: "external", values: { external: "External", herdr: "Herdr" } },
+    other_md_open: { default: "herdr", values: { herdr: "Herdr", vscode: "VS Code" } },
+  };
+
+  static farmOpening(person) {
+    return Object.fromEntries(Object.entries(Settings.FARM).map(([key, f]) => [key, person[key] ?? f.default]));
+  }
+
+  static farmSet(person, key, value) {
+    const f = Settings.FARM[key];
+    if (!f || !(value in f.values)) throw new Error(`unknown ${key}: ${value}`);
+    if (value === f.default) delete person[key];
+    else person[key] = value;
+    return person;
+  }
+
   init(_props, cx) {
     const asked = props()?.section;
     this.section = SECTIONS.some((s) => s.id === asked) ? asked : "look";
@@ -1113,6 +1133,29 @@ export default class Settings extends View {
     return this.group(t, "Usage data", rows);
   }
 
+  // Farm -----------------------------------------------------------------
+
+  // Two switches: where an .md of this machine opens (ours or the system's,
+  // e.g. VS Code), and where an .md from another machine opens (ours or VS Code over ssh).
+  farm(t) {
+    const v = this.constructor.farmOpening(this.person);
+    const flip = (key) => Object.keys(this.constructor.FARM[key].values).find((x) => x !== v[key]);
+    const row = (key, title, about) =>
+      this.row(
+        t,
+        title,
+        about,
+        this.button(t, `st-${key}`, this.constructor.FARM[key].values[v[key]], (_e, cx) =>
+          this.change((q) => this.constructor.farmSet(q, key, flip(key)), cx),
+        ),
+      );
+    return v_flex()
+      .w_full()
+      .child(this.heading(t, "Farm"))
+      .child(row("own_md_open", "Your own .md files", "A cmd-click on a path from this machine: show it in Herdr's own window, or hand it to the system's editor (own_md_open in settings.json)."))
+      .child(row("other_md_open", "Files from another machine", "A cmd-click on a path from another machine: read and show it in Herdr's window, or open it in VS Code over ssh (other_md_open in settings.json)."));
+  }
+
   // ----------------------------------------------------------------------
 
   render(cx) {
@@ -1226,7 +1269,9 @@ export default class Settings extends View {
                         ? this.alerts(t)
                         : this.section === "privacy"
                           ? this.privacy(t)
-                          : this.updates(t),
+                          : this.section === "farm"
+                            ? this.farm(t)
+                            : this.updates(t),
                   ),
               ),
           )
