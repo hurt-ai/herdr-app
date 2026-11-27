@@ -30,7 +30,6 @@ function label(tab, lead) {
 export default class Tabs extends View {
   init() {
     this.pressed = null;
-    this.over = null;
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
@@ -58,13 +57,6 @@ export default class Tabs extends View {
     s.steps++;
     s.last = now;
     run(e.delta.y > 0 ? "tab.prev" : "tab.next");
-  }
-
-  // A move with the left button held over a tab (or the free strip, "end") while one is pressed.
-  drag(e, over, cx) {
-    if (this.pressed === null || e.pressed_button !== "left" || this.over === over) return;
-    this.over = over;
-    cx.notify();
   }
 
   // The side panel is remembered per space: switching shows that space's choice
@@ -118,16 +110,12 @@ export default class Tabs extends View {
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; this.over = null; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
-        .on_mouse_move((e, cx) => { this.drag(e, i, cx); })
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
-          const from = this.pressed; this.pressed = null; this.over = null;
+          const from = this.pressed; this.pressed = null;
           if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
           else run("tab.select", { id: c.id });
         })
-        // While dragging: the dragged tab fades, the tab it would land on (or the last, for the end) is outlined.
-        .when(this.over !== null && this.pressed === i, el => el.opacity(0.5))
-        .when(this.pressed !== null && this.pressed !== i && (this.over === i || (this.over === "end" && i === shown.length - 1)), el => el.border_color(t.working))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
@@ -154,18 +142,11 @@ export default class Tabs extends View {
         }).child(svg(icon).size(14)).child(label);
     };
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; cx.notify(); })
+      .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
-        .children(shown.map(item))
-        // The free strip after the tabs: a tab dropped here goes last.
-        .child(div().id("tab-end").flex_1().min_w(24).h_full()
-          .on_mouse_move((e, cx) => { this.drag(e, "end", cx); })
-          .on_mouse_up("left", () => {
-            const from = this.pressed; this.pressed = null; this.over = null;
-            if (from !== null) run("tab.move", { id: shown[from].id, index: space.tabs.length });
-          })))
+        .children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
