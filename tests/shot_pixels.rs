@@ -252,6 +252,7 @@ fn headless() {
         gpui_platform::current_headless_renderer,
     );
     markdown_selection_pixels(&mut cx);
+    mermaid_fence_pixels(&mut cx);
     let mut model_slot = None;
     let capture_window = cx
         .open_window(size(px(64.), px(48.)), |window, cx| {
@@ -281,6 +282,65 @@ fn headless() {
         cx.update_window(window.into(), |_, window, cx| check(window, cx))
             .unwrap();
     }
+}
+
+#[cfg(not(windows))]
+fn mermaid_fence_pixels(cx: &mut HeadlessAppContext) {
+    use gpui_base::TextView;
+
+    struct Document(SharedString);
+    impl Render for Document {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().bg(rgb(0x202020)).child(
+                TextView::markdown("document", self.0.clone())
+                    .markdown_extensions(herdr_shell::markdown_extensions())
+                    .scrollable(false),
+            )
+        }
+    }
+
+    // The lowest row that is not background: how tall the document is drawn.
+    let mut drawn_height = |name: &str, markdown: String| -> u32 {
+        let window = cx
+            .open_window(size(px(600.), px(900.)), |_, cx| {
+                gpui_base::init(cx);
+                cx.new(|_| Document(markdown.into()))
+            })
+            .unwrap();
+        for _ in 0..8 {
+            cx.update_window(window.into(), |_, window, cx| {
+                let _ = window.draw(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        let image = window.render_current_to_image(cx).unwrap();
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("mermaid-pixels");
+        std::fs::create_dir_all(&dir).unwrap();
+        image.save(dir.join(format!("{name}.png"))).unwrap();
+        let background = *image.get_pixel(image.width() - 1, image.height() - 1);
+        (0..image.height())
+            .rev()
+            .find(|&y| (0..image.width()).any(|x| *image.get_pixel(x, y) != background))
+            .unwrap_or(0)
+    };
+
+    let flowchart = "flowchart TD\n  A[Mermaid fence] --> B[Picture]\n  B --> C[Theme colours]\n";
+    let broken = "flowchart TD\n  A[open --> \n";
+    let fenced = |lang: &str, body: &str| format!("Before\n\n```{lang}\n{body}```\n");
+    let as_code = drawn_height("flowchart-as-text", fenced("text", flowchart));
+    let as_picture = drawn_height("flowchart-as-mermaid", fenced("mermaid", flowchart));
+    let broken_as_code = drawn_height("broken-as-text", fenced("text", broken));
+    let broken_as_mermaid = drawn_height("broken-as-mermaid", fenced("mermaid", broken));
+    println!(
+        "mermaid drawn heights: flowchart text={as_code} mermaid={as_picture}, broken text={broken_as_code} mermaid={broken_as_mermaid}"
+    );
+    assert!(as_picture > as_code + 100, "a mermaid fence is drawn as a picture, not as its source");
+    assert!(
+        broken_as_mermaid > broken_as_code + 10,
+        "a broken mermaid fence keeps its source and adds the error line"
+    );
+    assert!(broken_as_mermaid < as_picture, "a broken fence draws no picture");
 }
 
 #[cfg(not(windows))]
