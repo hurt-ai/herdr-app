@@ -2481,8 +2481,11 @@ impl AppWindow {
         let machine = addr.split_once('/').map(|(m, _)| m.to_owned());
         let pane = self.model.fresh_id_on("p", machine.as_deref());
         let ctx_id = ctx.map(str::to_owned).unwrap_or_else(|| self.model.fresh_id_on("tb", machine.as_deref()));
-        // Found by its labels: no names, so they're called Herdr's way.
-        let new_ctx = Tab::new(&ctx_id, "", &pane, addr);
+        // Named by its labels when they carry names; otherwise called Herdr's way.
+        let label = |key: &str| self.live.get(addr).and_then(|r| r.get("labels")?.get(key)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+        let (space_name, tab_name) = (label(SPACE_NAME_LABEL).unwrap_or_default(), label(TAB_NAME_LABEL).unwrap_or_default());
+        let order = label(TAB_ORDER_LABEL).and_then(|o| o.parse::<u64>().ok());
+        let new_ctx = Tab::new(&ctx_id, &tab_name, &pane, addr);
         if self.model.space(space).is_none() {
             // Its live folder may not be read yet: the core's record has it.
             let rec = self.live.get(addr);
@@ -2493,7 +2496,7 @@ impl AppWindow {
                 .or_else(|| rec.and_then(|r| r.get("foreground").and_then(|f| f.get("cwd")).or_else(|| r.get("cwd"))).and_then(Value::as_str).map(str::to_owned))
                 .unwrap_or_else(|| mods::home().to_string_lossy().into_owned());
             let active = self.model.active.clone();
-            self.model.add_space(space, "", &folder, new_ctx);
+            self.model.add_space(space, &space_name, &folder, new_ctx);
             self.model.space_mut(space).unwrap().machine = machine;
             self.model.active = active.or(Some(space.to_owned()));
             return;
@@ -2513,10 +2516,21 @@ impl AppWindow {
             return;
         }
         let keep = self.model.space(space).and_then(|p| p.active.clone());
+        let orders: Vec<Option<u64>> = self.model.space(space).map(|p| p.tabs.iter().map(|c| self.tab_order(c)).collect()).unwrap_or_default();
         self.model.add_tab(space, new_ctx);
+        if let Some(order) = order {
+            self.model.move_tab(&ctx_id, crate::model::ordered_index(&orders, order) + 1);
+        }
         if let Some(p) = self.model.space_mut(space) {
             p.active = keep;
         }
+    }
+
+    /// A tab's order: the least `herdr.tab.order` among its terminals, `None` when none carries one.
+    fn tab_order(&self, tab: &Tab) -> Option<u64> {
+        tab.root.terminals().iter().filter_map(|n| n.terminal())
+            .filter_map(|a| self.live.get(a)?.get("labels")?.get(TAB_ORDER_LABEL)?.as_str()?.parse::<u64>().ok())
+            .min()
     }
 
     /// Reads each terminal's live folder, and its repo and branch for mods.
@@ -5572,6 +5586,12 @@ fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, V
 fn running_argv(rec: &serde_json::Map<String, Value>) -> Option<&Value> {
     rec.get("foreground").and_then(|f| f.get("argv")).filter(|a| a.as_array().is_some_and(|a| !a.is_empty())).or_else(|| rec.get("argv"))
 }
+
+/// Labels a terminal may carry so Herdr names and orders what it places: the space's name,
+/// the tab's name, and the tab's place among the space's ordered tabs (a number).
+const SPACE_NAME_LABEL: &str = "herdr.space.name";
+const TAB_NAME_LABEL: &str = "herdr.tab.name";
+const TAB_ORDER_LABEL: &str = "herdr.tab.order";
 
 /// Whether the core's record still puts a terminal in this space and tab and
 /// it still runs. A listing taken just before it ended still shows it running,
