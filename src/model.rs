@@ -704,9 +704,13 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
 }
 
 /// Where a tab with `order` goes among tabs whose orders are `orders` (`None`: a tab
-/// with no order, which keeps its place): before the first greater order, else last.
+/// with no order, which keeps its place): right after the last tab of a lesser or equal
+/// order; with none such, before the first ordered tab; with no ordered tab, last.
 pub fn ordered_index(orders: &[Option<u64>], order: u64) -> usize {
-    orders.iter().position(|o| o.is_some_and(|o| o > order)).unwrap_or(orders.len())
+    match orders.iter().rposition(|o| o.is_some_and(|o| o <= order)) {
+        Some(i) => i + 1,
+        None => orders.iter().position(Option::is_some).unwrap_or(orders.len()),
+    }
 }
 
 #[cfg(test)]
@@ -714,9 +718,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_ordered_tab_goes_before_the_first_greater_order() {
+    fn an_ordered_tab_goes_right_after_the_tab_it_follows() {
         assert_eq!(ordered_index(&[Some(1), Some(3)], 2), 1);
-        assert_eq!(ordered_index(&[None, Some(1), Some(4)], 2), 2);
+        // A person's tab after the head it follows stays on the far side of the returning head.
+        assert_eq!(ordered_index(&[Some(1), Some(2), None, Some(4)], 3), 2);
+    }
+
+    #[test]
+    fn an_ordered_tab_with_no_tab_before_it_goes_before_the_first_ordered_one() {
+        assert_eq!(ordered_index(&[None, Some(2)], 1), 1);
     }
 
     #[test]
