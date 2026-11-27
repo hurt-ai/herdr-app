@@ -2707,15 +2707,21 @@ impl AppWindow {
     }
 
     fn adopt(&mut self, verified: Vec<Adoption>) {
-        adopt_layouts(&mut self.model, verified, |addr| {
-            // Its live folder may not be read yet: the core's record has it.
-            let rec = self.live.get(addr);
-            self.cwds
-                .get(addr)
-                .cloned()
-                .or_else(|| rec.and_then(|r| r.get("foreground").and_then(|f| f.get("cwd")).or_else(|| r.get("cwd"))).and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or_else(|| mods::home().to_string_lossy().into_owned())
-        });
+        let live = &self.live;
+        adopt_layouts_labeled(
+            &mut self.model,
+            verified,
+            |addr| {
+                // Its live folder may not be read yet: the core's record has it.
+                let rec = live.get(addr);
+                self.cwds
+                    .get(addr)
+                    .cloned()
+                    .or_else(|| rec.and_then(|r| r.get("foreground").and_then(|f| f.get("cwd")).or_else(|| r.get("cwd"))).and_then(Value::as_str).map(str::to_owned))
+                    .unwrap_or_else(|| mods::home().to_string_lossy().into_owned())
+            },
+            |addr| adopt_labels(live.get(addr)),
+        );
     }
 
     /// Reads each terminal's live folder, and its repo and branch for mods.
@@ -6025,12 +6031,38 @@ fn running_argv(rec: &serde_json::Map<String, Value>) -> Option<&Value> {
 
 type Adoption = (String, String, Option<String>);
 
-fn adopt_layouts(model: &mut Model, mut verified: Vec<Adoption>, mut folder: impl FnMut(&str) -> String) {
+/// Labels a terminal may carry so Herdr names and orders what it places: the space's name,
+/// the tab's name, and the tab's place among the space's ordered tabs (a number).
+const SPACE_NAME_LABEL: &str = "herdr.space.name";
+const TAB_NAME_LABEL: &str = "herdr.tab.name";
+const TAB_ORDER_LABEL: &str = "herdr.tab.order";
+
+#[derive(Default)]
+struct AdoptLabels {
+    space_name: String,
+    tab_name: String,
+    order: Option<u64>,
+}
+
+fn adopt_labels(record: Option<&Value>) -> AdoptLabels {
+    let label = |key: &str| record.and_then(|r| r.get("labels")?.get(key)).and_then(Value::as_str).filter(|s| !s.is_empty());
+    AdoptLabels {
+        space_name: label(SPACE_NAME_LABEL).unwrap_or_default().to_owned(),
+        tab_name: label(TAB_NAME_LABEL).unwrap_or_default().to_owned(),
+        order: label(TAB_ORDER_LABEL).and_then(|o| o.parse().ok()),
+    }
+}
+
+fn adopt_layouts(model: &mut Model, verified: Vec<Adoption>, folder: impl FnMut(&str) -> String) {
+    adopt_layouts_labeled(model, verified, folder, |_| AdoptLabels::default());
+}
+
+fn adopt_layouts_labeled(model: &mut Model, mut verified: Vec<Adoption>, mut folder: impl FnMut(&str) -> String, mut labels: impl FnMut(&str) -> AdoptLabels) {
     // Each split uses the last pane. Apply a machine's batch in address order,
     // so the same terminals produce the same document on every screen.
     verified.sort_unstable();
     for (addr, space, tab) in verified {
-        adopt_layout(model, &addr, &space, tab.as_deref(), || folder(&addr));
+        adopt_layout_labeled(model, &addr, &space, tab.as_deref(), || folder(&addr), &mut labels);
     }
 }
 
@@ -6053,20 +6085,30 @@ fn adoption_id(model: &Model, prefix: &str, address: &str) -> String {
 }
 
 fn adopt_layout(model: &mut Model, addr: &str, space: &str, ctx: Option<&str>, folder: impl FnOnce() -> String) {
+    adopt_layout_labeled(model, addr, space, ctx, folder, |_| AdoptLabels::default());
+}
+
+fn adopt_layout_labeled(model: &mut Model, addr: &str, space: &str, ctx: Option<&str>, folder: impl FnOnce() -> String, mut labels: impl FnMut(&str) -> AdoptLabels) {
     if model.pane_of(addr).is_some() { return; }
+    let own = labels(addr);
 
     let pane = adoption_id(model, "p", addr);
     let ctx_id = ctx.map(str::to_owned).unwrap_or_else(|| adoption_id(model, "tb", addr));
     if model.space(space).is_none() {
         let active = model.active.clone();
-        model.add_space(space, "", &folder(), Tab::new(&ctx_id, "", &pane, addr));
+        model.add_space(space, &own.space_name, &folder(), Tab::new(&ctx_id, &own.tab_name, &pane, addr));
         model.space_mut(space).unwrap().machine = addr.split_once('/').map(|(m, _)| m.to_owned());
         model.active = active.or_else(|| Some(space.to_owned()));
     } else if let Some(target) = model.tab(&ctx_id).and_then(|tab| tab.root.panes().last().map(|pane| pane.id.clone())) {
         let container = adoption_id(model, "s", addr);
         model.tab_mut(&ctx_id).unwrap().root.split(&target, Axis::Row, model::pane(&pane, addr), container);
     } else {
-        model.add_tab_unselected(space, Tab::new(&ctx_id, "", &pane, addr));
+        // A tab's order: the least `herdr.tab.order` among its terminals, none when none carries one.
+        let orders: Vec<Option<u64>> = model.space(space).map(|p| p.tabs.iter().map(|tab| tab.root.terminals().iter().filter_map(|n| n.terminal()).filter_map(|a| labels(a).order).min()).collect()).unwrap_or_default();
+        model.add_tab_unselected(space, Tab::new(&ctx_id, &own.tab_name, &pane, addr));
+        if let Some(order) = own.order {
+            model.move_tab(&ctx_id, crate::model::ordered_index(&orders, order) + 1);
+        }
     }
 }
 
