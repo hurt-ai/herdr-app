@@ -153,7 +153,9 @@ the highlighted line shows where it will land.
   When a core change is needed, `terminal.keep` / `terminal.park` acknowledge
   with `pending: true`, then apply after the machine replies; failures show a toast.
   Normal quit waits for pending terminal changes and layout writes; remote waits are bounded.
-  An id Herdr doesn't know becomes a new space or tab (unnamed: Herdr's names).
+  An id Herdr doesn't know becomes a new space or tab (unnamed: Herdr's names,
+  unless the terminal carries `herdr.space.name` / `herdr.tab.name`). A new tab whose terminal
+  carries `herdr.tab.order=<n>` goes before the space's first tab of a greater order.
   Terminals without the labels (another app's) stay out of Herdr's
   screens, and so do other machines' terminals, unless Herdr started them
   for a space on that machine.

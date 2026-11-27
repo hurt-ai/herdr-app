@@ -703,9 +703,28 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
     })
 }
 
+/// Where a tab with `order` goes among tabs whose orders are `orders` (`None`: a tab
+/// with no order, which keeps its place): before the first greater order, else last.
+pub fn ordered_index(orders: &[Option<u64>], order: u64) -> usize {
+    orders.iter().position(|o| o.is_some_and(|o| o > order)).unwrap_or(orders.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ordered_tab_goes_before_the_first_greater_order() {
+        assert_eq!(ordered_index(&[Some(1), Some(3)], 2), 1);
+        assert_eq!(ordered_index(&[None, Some(1), Some(4)], 2), 2);
+    }
+
+    #[test]
+    fn an_ordered_tab_after_every_order_and_one_of_equal_order_go_last() {
+        assert_eq!(ordered_index(&[Some(1), Some(2)], 5), 2);
+        assert_eq!(ordered_index(&[Some(2)], 2), 1);
+        assert_eq!(ordered_index(&[], 1), 0);
+    }
 
     #[test]
     fn folders_name_as_in_herdr_on_every_system() {
