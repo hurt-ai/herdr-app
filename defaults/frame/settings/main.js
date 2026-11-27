@@ -47,6 +47,25 @@ export default class Settings extends View {
     return person;
   }
 
+  // The Download button of the Files panel and its size limit in MB; off and no limit stay out of settings.json.
+  static farmDownload(person) {
+    return { files_download: person.files_download === true, files_download_limit_mb: person.files_download_limit_mb ?? null };
+  }
+
+  static farmDownloadSet(person, on) {
+    if (on) person.files_download = true;
+    else delete person.files_download;
+    return person;
+  }
+
+  static farmLimitSet(person, text) {
+    const t = String(text ?? "").trim();
+    if (t === "") delete person.files_download_limit_mb;
+    else if (/^\d+$/.test(t) && Number(t) >= 1 && Number(t) <= 4294967295) person.files_download_limit_mb = Number(t);
+    else throw new Error(`The size limit is a whole number of MB, or empty for none: ${t}`);
+    return person;
+  }
+
   init(_props, cx) {
     const asked = props()?.section;
     this.section = SECTIONS.some((s) => s.id === asked) ? asked : "look";
@@ -62,6 +81,10 @@ export default class Settings extends View {
       const edit = this.machineEdit;
       if (edit?.action === "rename") this.machineAction(edit.machine, "rename", cx, edit.name);
     });
+    this.limitInput = InputState.new({ placeholder: "No limit" });
+    this.limitInput.on("focus", (_e, cx) => { this.limitFocused = true; cx.notify(); });
+    this.limitInput.on("blur", (_e, cx) => { this.limitFocused = false; this.saveLimit(cx); });
+    this.limitInput.on("submit", (_e, cx) => this.saveLimit(cx));
     this.person = {};
     this.raw = null;
     this.previews = {}; // layout name -> its "preview" picture
@@ -939,7 +962,27 @@ export default class Settings extends View {
       .w_full()
       .child(this.heading(t, "Farm"))
       .child(row("own_md_open", "Your own .md files", "A cmd-click on a path from this machine: show it in Herdr's own window, or hand it to the system's editor (own_md_open in settings.json)."))
-      .child(row("other_md_open", "Files from another machine", "A cmd-click on a path from another machine: read and show it in Herdr's window, or open it in VS Code over ssh (other_md_open in settings.json)."));
+      .child(row("other_md_open", "Files from another machine", "A cmd-click on a path from another machine: read and show it in Herdr's window, or open it in VS Code over ssh (other_md_open in settings.json)."))
+      .child(this.download(t));
+  }
+
+  saveLimit(cx) {
+    const text = this.limitInput.value();
+    if (String(this.constructor.farmDownload(this.person).files_download_limit_mb ?? "") === text.trim()) return cx.notify();
+    this.change((q) => this.constructor.farmLimitSet(q, text), cx);
+  }
+
+  // Download on Files rows, and the largest size it copies (empty: no limit).
+  download(t) {
+    const d = this.constructor.farmDownload(this.person);
+    const limit = d.files_download_limit_mb == null ? "" : String(d.files_download_limit_mb);
+    if (!this.limitFocused && this.limitInput.value() !== limit) this.limitInput.set_value(limit);
+    return v_flex()
+      .w_full()
+      .child(this.row(t, "Download from Files", "A Download button on each row of the Files panel copies the file or folder, from this machine or another, into ~/Downloads (files_download in settings.json).",
+        this.toggle(t, "st-files_download", d.files_download, (_e, cx) => this.change((q) => this.constructor.farmDownloadSet(q, !d.files_download), cx))))
+      .when(d.files_download, (el) => el.child(this.row(t, "Download size limit, MB", "Larger files and folders are refused before copying. Empty: no limit (files_download_limit_mb in settings.json).",
+        Input.new(this.limitInput).w(96).h(28).px(8).rounded(7).border_1().border_color(this.limitFocused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground))));
   }
 
   // ----------------------------------------------------------------------
