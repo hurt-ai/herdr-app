@@ -298,8 +298,8 @@ fn decode_image(bytes: Vec<u8>, renderer: SvgRenderer) -> ImageResult {
 /// GPUI renders an SVG `<image>` whose href is not a data URL from the local
 /// file it names, which would draw files the script has no grant to read.
 /// Parse the SVG with a resolver that records such an href, and refuse the
-/// image when it has one.
-fn refuse_svg_file_references(bytes: &[u8]) -> Result<(), ImageCacheError> {
+/// image when it has one; otherwise return the size it declares.
+fn refuse_svg_file_references(bytes: &[u8]) -> Result<usvg::Size, ImageCacheError> {
     let references_file = Arc::new(AtomicBool::new(false));
     let options = usvg::Options {
         image_href_resolver: usvg::ImageHrefResolver {
@@ -314,14 +314,14 @@ fn refuse_svg_file_references(bytes: &[u8]) -> Result<(), ImageCacheError> {
         },
         ..Default::default()
     };
-    usvg::Tree::from_data(bytes, &options)
+    let tree = usvg::Tree::from_data(bytes, &options)
         .map_err(|error| ImageCacheError::Usvg(Arc::new(error)))?;
     if references_file.load(Ordering::Relaxed) {
         return Err(ImageCacheError::Asset(
             "TextView SVG images cannot reference files".into(),
         ));
     }
-    Ok(())
+    Ok(tree.size())
 }
 
 fn static_frame(

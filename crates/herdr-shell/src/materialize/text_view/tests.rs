@@ -393,3 +393,43 @@ fn document_svg_images_cannot_read_local_files(cx: &mut TestAppContext) {
     let decoded = cx.update(|cx| decode_image(svg.as_bytes().to_vec(), cx.svg_renderer()));
     assert!(decoded.is_ok());
 }
+
+fn mermaid_key(cx: &mut VisualTestContext, diagram: &str) -> (Arc<str>, bool) {
+    let dark = cx.update(|_, cx| gpui_base::Theme::global(cx).appearance == gpui_base::ThemeAppearance::Dark);
+    (diagram.into(), dark)
+}
+
+#[gpui::test]
+fn a_mermaid_fence_in_a_mod_is_drawn_in_the_background(cx: &mut TestAppContext) {
+    let diagram = "flowchart TD\n  A[Mod document] --> B[Picture]";
+    let mut context = mount_documents(
+        cx,
+        &source("markdown", &format!("```mermaid\n{diagram}\n```"), false),
+        vec![Capabilities::new()],
+    );
+    let key = mermaid_key(&mut context, diagram);
+    context.update(|window, cx| window.draw(cx).clear(cx));
+    context.update(|_, cx| {
+        assert!(cx.has_asset::<mermaid::MermaidPicture>(&key), "the frame asks for the diagram");
+        assert!(
+            cx.fetch_asset::<mermaid::MermaidPicture>(&key).is_none(),
+            "the frame is drawn before the diagram is ready"
+        );
+    });
+    draw_documents(&mut context);
+    let drawn = context.update(|_, cx| cx.fetch_asset::<mermaid::MermaidPicture>(&key));
+    assert!(matches!(drawn, Some(Ok(_))), "the background finishes the picture");
+}
+
+#[gpui::test]
+fn a_text_fence_in_a_mod_asks_for_no_diagram(cx: &mut TestAppContext) {
+    let diagram = "flowchart TD\n  A[Mod document] --> B[Picture]";
+    let mut context = mount_documents(
+        cx,
+        &source("markdown", &format!("```text\n{diagram}\n```"), false),
+        vec![Capabilities::new()],
+    );
+    let key = mermaid_key(&mut context, diagram);
+    draw_documents(&mut context);
+    context.update(|_, cx| assert!(!cx.has_asset::<mermaid::MermaidPicture>(&key)));
+}
