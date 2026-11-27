@@ -404,3 +404,19 @@ test("farm: back to a default the key is removed; a value the fork doesn't know 
   expect(Settings.farmSet({ own_md_open: "herdr" }, "own_md_open", "external")).toEqual({});
   expect(() => Settings.farmSet({}, "other_md_open", "gedit")).toThrow();
 });
+
+test("farm: with the keys unset, Download is off and has no size limit", () => {
+  expect(Settings.farmDownload({})).toEqual({ files_download: false, files_download_limit_mb: null });
+});
+
+test("farm: Download switched on and a limit in MB are saved and survive writes of other settings", async () => {
+  const { view } = await change('{"font_size": 15}', (q) => Settings.farmLimitSet(Settings.farmDownloadSet(q, true), " 500 "));
+  expect(JSON.parse(disk.raw!)).toEqual({ font_size: 15, files_download: true, files_download_limit_mb: 500 });
+  expect(Settings.farmDownload(view.person)).toEqual({ files_download: true, files_download_limit_mb: 500 });
+});
+
+test("farm: Download off and an empty limit remove their keys; a limit that isn't a whole number of MB is refused", () => {
+  expect(Settings.farmDownloadSet({ files_download: true }, false)).toEqual({});
+  expect(Settings.farmLimitSet({ files_download_limit_mb: 500 }, "")).toEqual({});
+  for (const bad of ["0", "-5", "1.5", "lots"]) expect(() => Settings.farmLimitSet({}, bad)).toThrow();
+});

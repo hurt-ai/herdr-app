@@ -435,6 +435,12 @@ pub struct Person {
     /// Where an .md from another machine opens; the default (herdr) is not written.
     #[serde(skip_serializing_if = "OtherMdOpen::is_herdr")]
     pub other_md_open: OtherMdOpen,
+    /// The Download button on rows of the Files panel; off is not written.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub files_download: bool,
+    /// Largest download in MB; unset means no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files_download_limit_mb: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -534,6 +540,8 @@ impl Default for Person {
             layouts: serde_json::Value::Null,
             own_md_open: OwnMdOpen::External,
             other_md_open: OtherMdOpen::Herdr,
+            files_download: false,
+            files_download_limit_mb: None,
         }
     }
 }
@@ -589,6 +597,10 @@ pub struct Settings {
     pub own_md_open: OwnMdOpen,
     /// Where an .md from another machine opens.
     pub other_md_open: OtherMdOpen,
+    /// Whether Files rows offer Download (mods read it through `settings()`).
+    pub files_download: bool,
+    /// Largest download in MB, or none.
+    pub files_download_limit_mb: Option<u32>,
 }
 
 /// Attention sounds: when an agent needs you, and when one finished while you
@@ -642,6 +654,8 @@ impl Default for Settings {
             sounds: Sounds::default(),
             own_md_open: OwnMdOpen::External,
             other_md_open: OtherMdOpen::Herdr,
+            files_download: false,
+            files_download_limit_mb: None,
         }
     }
 }
@@ -691,6 +705,8 @@ impl Settings {
             wsl: d.wsl,
             own_md_open: person.own_md_open,
             other_md_open: person.other_md_open,
+            files_download: person.files_download,
+            files_download_limit_mb: person.files_download_limit_mb,
         }
     }
 }
@@ -1096,6 +1112,26 @@ mod tests {
         let restored: Person = serde_json::from_str(&saved).unwrap();
         assert!(Settings::compose(&restored, &crate::layout::Look::default(), true).font_ligatures);
         assert!(serde_json::from_str::<Person>(r#"{"font_ligatures":"yes"}"#).is_err());
+    }
+
+    #[test]
+    fn farm_download_is_off_and_unlimited_until_saved() {
+        let quiet: Person = serde_json::from_str("{}").unwrap();
+        let written = serde_json::to_value(&quiet).unwrap();
+        assert_eq!(written.get("files_download"), None);
+        assert_eq!(written.get("files_download_limit_mb"), None);
+        let s = Settings::compose(&quiet, &crate::layout::Look::default(), true);
+        assert!(!s.files_download);
+        assert_eq!(s.files_download_limit_mb, None);
+        let person: Person = serde_json::from_str(r#"{"files_download":true,"files_download_limit_mb":500}"#).unwrap();
+        let saved = serde_json::to_value(&person).unwrap();
+        assert_eq!(saved["files_download"], true);
+        assert_eq!(saved["files_download_limit_mb"], 500);
+        let s = Settings::compose(&person, &crate::layout::Look::default(), true);
+        assert!(s.files_download);
+        assert_eq!(s.files_download_limit_mb, Some(500));
+        assert!(serde_json::from_str::<Person>(r#"{"files_download":"yes"}"#).is_err());
+        assert!(serde_json::from_str::<Person>(r#"{"files_download_limit_mb":-1}"#).is_err());
     }
 
     #[test]
