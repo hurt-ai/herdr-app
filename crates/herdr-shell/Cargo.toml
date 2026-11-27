@@ -81,6 +81,8 @@ smol = "2"
 # Only to find the files an SVG image references; GPUI's version, which renders it.
 usvg = { version = "0.46", default-features = false }
 tracing = "0.1.41"
+# Mermaid fences in Markdown TextViews; SVG output only, rasterized by GPUI.
+merman = { version = "=0.11.0", default-features = false, features = ["diagram-flowchart", "diagram-sequence", "diagram-class", "diagram-state", "diagram-er", "diagram-gantt", "diagram-mindmap", "diagram-pie", "diagram-timeline", "svg", "layout-cytoscape"] }
 
 [dev-dependencies]
 tempfile = "3"
