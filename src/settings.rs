@@ -422,6 +422,12 @@ pub struct Person {
     pub theme: Option<crate::layout::ThemeChoice>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub colors: BTreeMap<String, String>,
+    /// Where an .md from this machine opens; the default (external) is not written.
+    #[serde(skip_serializing_if = "OwnMdOpen::is_external")]
+    pub own_md_open: OwnMdOpen,
+    /// Where an .md from another machine opens; the default (herdr) is not written.
+    #[serde(skip_serializing_if = "OtherMdOpen::is_herdr")]
+    pub other_md_open: OtherMdOpen,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -456,6 +462,37 @@ impl OptionAsAlt {
     }
 }
 
+/// Where an .md from this machine opens: in Herdr's window, or handed to the system's
+/// default editor (VS Code). The mod reads this through `settings()`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OwnMdOpen {
+    #[default]
+    External,
+    Herdr,
+}
+
+impl OwnMdOpen {
+    fn is_external(&self) -> bool {
+        *self == Self::External
+    }
+}
+
+/// Where an .md from another machine opens: in Herdr's window, or in VS Code over ssh.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OtherMdOpen {
+    #[default]
+    Herdr,
+    VsCode,
+}
+
+impl OtherMdOpen {
+    fn is_herdr(&self) -> bool {
+        *self == Self::Herdr
+    }
+}
+
 fn is_true(b: &bool) -> bool {
     *b
 }
@@ -485,6 +522,8 @@ impl Default for Person {
             appearance: Appearance::System,
             theme: None,
             colors: BTreeMap::new(),
+            own_md_open: OwnMdOpen::External,
+            other_md_open: OtherMdOpen::Herdr,
         }
     }
 }
@@ -533,6 +572,10 @@ pub struct Settings {
     pub minimum_contrast: f32,
     pub option_as_alt: OptionAsAlt,
     pub sounds: Sounds,
+    /// Where an .md from this machine opens (mods read it through `settings()`).
+    pub own_md_open: OwnMdOpen,
+    /// Where an .md from another machine opens.
+    pub other_md_open: OtherMdOpen,
 }
 
 /// Attention sounds: when an agent needs you, and when one finished while you
@@ -582,6 +625,8 @@ impl Default for Settings {
             minimum_contrast: 1.0,
             option_as_alt: OptionAsAlt::Auto,
             sounds: Sounds::default(),
+            own_md_open: OwnMdOpen::External,
+            other_md_open: OtherMdOpen::Herdr,
         }
     }
 }
@@ -627,6 +672,8 @@ impl Settings {
             copy_on_select: person.copy_on_select,
             minimum_contrast: person.minimum_contrast,
             option_as_alt: person.option_as_alt,
+            own_md_open: person.own_md_open,
+            other_md_open: person.other_md_open,
         }
     }
 }
@@ -933,6 +980,24 @@ mod tests {
         let restored: Person = serde_json::from_str(&saved).unwrap();
         assert!(Settings::compose(&restored, &crate::layout::Look::default(), true).font_ligatures);
         assert!(serde_json::from_str::<Person>(r#"{"font_ligatures":"yes"}"#).is_err());
+    }
+
+    #[test]
+    fn farm_open_defaults_and_saved_values_cross_person_to_settings() {
+        let quiet: Person = serde_json::from_str("{}").unwrap();
+        assert_eq!(serde_json::to_value(&quiet).unwrap().get("own_md_open"), None);
+        let s = Settings::compose(&quiet, &crate::layout::Look::default(), true);
+        assert_eq!(s.own_md_open, OwnMdOpen::External);
+        assert_eq!(s.other_md_open, OtherMdOpen::Herdr);
+        let person: Person = serde_json::from_str(r#"{"own_md_open":"herdr","other_md_open":"vscode"}"#).unwrap();
+        let saved = serde_json::to_value(&person).unwrap();
+        assert_eq!(saved["own_md_open"], "herdr");
+        assert_eq!(saved["other_md_open"], "vscode");
+        let s = Settings::compose(&person, &crate::layout::Look::default(), true);
+        assert_eq!(s.own_md_open, OwnMdOpen::Herdr);
+        assert_eq!(s.other_md_open, OtherMdOpen::VsCode);
+        assert!(serde_json::from_str::<Person>(r#"{"own_md_open":"gedit"}"#).is_err());
+        assert!(serde_json::from_str::<Person>(r#"{"other_md_open":true}"#).is_err());
     }
 
     use super::*;
