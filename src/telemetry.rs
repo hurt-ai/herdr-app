@@ -99,10 +99,9 @@ fn read_env_off() -> Option<&'static str> {
 
 /// Where reports go, if this build sends at all.
 fn endpoint() -> Option<String> {
-    match std::env::var("HERDR_TELEMETRY_URL").ok().filter(|u| !u.is_empty()) {
-        Some(url) => Some(url),
-        None => option_env!("HERDR_APP_RELEASE").map(|_| ENDPOINT.to_owned()),
-    }
+    // hurt fork: usage reports are never sent, whatever the build or the environment.
+    let _ = ENDPOINT;
+    None
 }
 
 pub fn collecting() -> bool {

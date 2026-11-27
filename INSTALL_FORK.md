@@ -18,6 +18,11 @@ every glyph, the way Ghostty's `font-thicken-strength` does. The Settings window
 it and an Auto button that removes the key. Without it upstream thickens light and colored text by
 its brightness and offers no control besides turning font smoothing off for the whole app.
 
+**No usage data, no feedback upload.** The daily usage report and the feedback form never send,
+whatever the build or the environment (`src/telemetry.rs`, `src/feedback.rs`). Upstream already
+keeps builds from source silent; the fork makes it unconditional. Set `"telemetry": false` in
+`settings.json` as well, so nothing is collected locally either.
+
 ## Build and install (macOS)
 
 ```sh
