@@ -3683,6 +3683,7 @@ dependencies = [
  "instant",
  "jiff",
  "libc",
+ "merman",
  "quickjs-jit",
  "quickjs-jit-runtime",
  "quickjs-jit-stdlib",

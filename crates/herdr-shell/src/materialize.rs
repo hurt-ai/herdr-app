@@ -137,6 +137,7 @@ use gpui_base::{
 
 mod components;
 mod text_view;
+pub use text_view::markdown_extensions;
 
 use crate::{
     capability::is_openable_url,
@@ -1233,7 +1234,9 @@ fn materialize_text_view(
     let source_text = spec.text.clone();
     let mut view = match spec.format {
         crate::spec::TextViewFormat::Html => TextView::html(spec.id, spec.text),
-        crate::spec::TextViewFormat::Markdown => TextView::markdown(spec.id, spec.text),
+        crate::spec::TextViewFormat::Markdown => {
+            TextView::markdown(spec.id, spec.text).markdown_extensions(markdown_extensions())
+        }
     }
     .style(TextViewStyle::from_theme(&Theme::global(cx)));
     if let Some(selectable) = behavior.selectable {
