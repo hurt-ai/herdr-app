@@ -593,3 +593,101 @@ test("space rows keep the full label and omit matching git details after an emoj
   expect(rowLabels("✌🏻 topic")).toEqual(["✌🏻", "✌🏻 topic", "herdr-app", "↑2"]);
   expect(rowLabels("🐼 topic", "└─")).toEqual(["🐼 topic", "↑2"]);
 });
+
+// A recording stand-in for the element chain: what each element's `bg` was given, and what it holds.
+function recorded(kind = "base"): any {
+  const bgs: { kind: string; color: unknown }[] = [];
+  const kids: unknown[] = [];
+  const self: any = new Proxy({}, { get: (_, method) => {
+    if (method === "__bgs") return bgs;
+    if (method === "__kids") return kids;
+    return (...args: any[]) => {
+      if (method === "bg") bgs.push({ kind, color: args[0] });
+      else if (method === "when") { if (args[0]) args[1](self); }
+      else if (method === "hover") {
+        const probe = recorded("hover");
+        args[0](probe);
+        bgs.push(...probe.__bgs);
+      } else if (method === "child") kids.push(args[0]);
+      return self;
+    };
+  } });
+  return self;
+}
+
+function washHarness(colors: Record<string, string>) {
+  const Spaces = new Function("View", "hc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", `${source}; return Spaces;`)(
+    class {}, async () => ({ code: 0, stdout: "{}", stderr: "" }), { setItem() {}, getItem() { return null; } },
+    () => [], () => [], () => {},
+    () => recorded(), () => recorded(), () => recorded(), () => recorded(),
+    () => colors, () => [], undefined, () => ({ active: true }), undefined, { new: () => ({}) }, () => ({}), () => null, () => {},
+  );
+  const view = new Spaces();
+  view.pressed = null;
+  view.over = null;
+  return view;
+}
+
+const darkChrome = { chrome: "#101010", selected: "#ffffff17", hover: "#ffffff0e", foreground: "#eeeeef", dim: "#777777", muted: "#999999", ansi7: "#11aa22" };
+const lightChrome = { chrome: "#ebebe6", selected: "#00000012", hover: "#0000000c", foreground: "#1b1b1e", dim: "#777777", muted: "#999999", ansi7: "#aa2211" };
+const alphaOf = (color: unknown) => parseInt(String(color).slice(7, 9), 16);
+const rowBgs = (view: any, w: any, t: any, extra: any = {}) => view.row({ w, i: 0, g: null, tree: null, ...extra }, t).__bgs;
+
+test("a wash keeps the space's own color at the asked strength, whatever form the color came in", () => {
+  const tint = new Function("View", `${source}; return tint;`)(class {});
+  expect(tint("#5b8def", 0x40)).toBe("#5b8def40");
+  expect(tint("#abc", 0x1c)).toBe("#aabbcc1c");
+  expect(tint("#5b8def99", 0x2c)).toBe("#5b8def2c");
+  expect(tint("#AABBCC", 0x05)).toBe("#AABBCC05");
+});
+
+test.each([["dark", darkChrome], ["light", lightChrome]])("a space row is washed in its own color in the %s theme, strongest when selected", (_, t) => {
+  const view = washHarness({ a: "ansi4", b: "ansi1", c: "#12ab34" });
+  const idle = (id: string) => rowBgs(view, { id, name: id, active: false }, t);
+  const wash = (id: string) => idle(id).find((b: any) => b.kind === "base")?.color;
+  expect(wash("a")).toMatch(/^#5b8def[0-9a-f]{2}$/);
+  expect(wash("b")).toMatch(/^#d9649a[0-9a-f]{2}$/);
+  expect(wash("c")).toMatch(/^#12ab34[0-9a-f]{2}$/);
+  const hover = idle("a").find((b: any) => b.kind === "hover").color;
+  const selected = rowBgs(view, { id: "a", name: "a", active: true }, t).find((b: any) => b.kind === "base").color;
+  expect(selected).toMatch(/^#5b8def[0-9a-f]{2}$/);
+  expect(hover).toMatch(/^#5b8def[0-9a-f]{2}$/);
+  expect(alphaOf(wash("a"))).toBeLessThan(alphaOf(hover));
+  expect(alphaOf(hover)).toBeLessThan(alphaOf(selected));
+});
+
+test("a color named by the theme is taken from the theme, and a name nobody knows leaves the row in the theme's own fills", () => {
+  const view = washHarness({ a: "ansi7", b: "nope" });
+  expect(rowBgs(view, { id: "a", name: "a", active: false }, darkChrome).find((b: any) => b.kind === "base").color).toMatch(/^#11aa22[0-9a-f]{2}$/);
+  expect(rowBgs(view, { id: "a", name: "a", active: false }, lightChrome).find((b: any) => b.kind === "base").color).toMatch(/^#aa2211[0-9a-f]{2}$/);
+  const selected = rowBgs(view, { id: "b", name: "b", active: true }, darkChrome);
+  expect(selected.map((b: any) => b.color)).toEqual(["#ffffff17"]);
+  expect(rowBgs(view, { id: "b", name: "b", active: false }, darkChrome).map((b: any) => b.color)).toEqual(["#ffffff0e"]);
+});
+
+test("a worktree row takes its main checkout's color, not its own", () => {
+  const view = washHarness({ main: "#ff0000", wt: "#00ff00" });
+  const bgs = rowBgs(view, { id: "wt", name: "wt", active: false }, darkChrome, { tree: "└─", parent: "main" });
+  expect(bgs.find((b: any) => b.kind === "base").color).toMatch(/^#ff0000[0-9a-f]{2}$/);
+});
+
+test("ordered rows tell each worktree which main checkout it hangs under", () => {
+  const h = orderedHarness(["main", "wt1", "wt2", "lone"]);
+  h.git("main", "repo", false);
+  h.git("wt1", "repo", true);
+  h.git("wt2", "repo", true);
+  const rows = h.rows();
+  expect(rows.map((r: any) => [r.w.id, r.parent ?? null])).toEqual([["main", null], ["wt1", "main"], ["wt2", "main"], ["lone", null]]);
+});
+
+test("a collapsed rail cell is washed in the space's color, a worktree's in its main checkout's", () => {
+  const view = washHarness({ a: "ansi4", main: "#ff0000", wt: "#00ff00" });
+  const cell = (r: any, t: any) => view.compact({ i: 0, ...r }, t).__kids[0].__bgs;
+  const idle = cell({ w: { id: "a", name: "a", active: false } }, darkChrome);
+  expect(idle.find((b: any) => b.kind === "base").color).toMatch(/^#5b8def[0-9a-f]{2}$/);
+  expect(idle.find((b: any) => b.kind === "hover").color).toMatch(/^#5b8def[0-9a-f]{2}$/);
+  const active = cell({ w: { id: "a", name: "a", active: true } }, lightChrome);
+  expect(alphaOf(active.find((b: any) => b.kind === "base").color)).toBeGreaterThan(alphaOf(idle.find((b: any) => b.kind === "base").color));
+  const tree = cell({ w: { id: "wt", name: "wt", active: false }, tree: "└─", parent: "main" }, darkChrome);
+  expect(tree.find((b: any) => b.kind === "base").color).toMatch(/^#ff0000[0-9a-f]{2}$/);
+});
