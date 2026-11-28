@@ -60,14 +60,6 @@ async function both(a, b) {
 // that draws space avatars): one strong color per hue, light and dark alike.
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
-// A space's color as a faint wash over the sidebar: #rgb, #rrggbb or #rrggbbaa in, #rrggbb plus `alpha` (0-255) out.
-export function tint(fill, alpha) {
-  let hex = fill.slice(1);
-  if (hex.length < 6) hex = [...hex.slice(0, 3)].map(c => c + c).join("");
-  return `#${hex.slice(0, 6)}${alpha.toString(16).padStart(2, "0")}`;
-}
-const WASH = { idle: 0x1c, hover: 0x2c, selected: 0x40 };
-
 // Keep the whole leading emoji in the avatar (same rule in spaces and picker).
 // Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
 // selector, modifier or joiner can signal that we matched only part of a glyph.
@@ -334,7 +326,7 @@ export default class Spaces extends View {
       if (!r.g || r.g.linked || placed.has(r.g.repo)) continue;
       placed.add(r.g.repo);
       const kids = list.filter((k) => nested(k) && k.g.repo === r.g.repo);
-      kids.forEach((k, n) => out.push({ ...k, tree: n === kids.length - 1 ? "└─" : "├─", parent: r.w.id }));
+      kids.forEach((k, n) => out.push({ ...k, tree: n === kids.length - 1 ? "└─" : "├─" }));
     }
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
@@ -470,28 +462,12 @@ export default class Spaces extends View {
       .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`)));
   }
 
-  // A space's color; a worktree wears its main checkout's, being drawn under it.
-  fillOf(t, id) {
-    const color = (shared("space.colors") ?? {})[id] ?? "ansi6";
-    return color.startsWith("#") ? color : (MARK[color] ?? t[color]);
-  }
-
-  // The plate's own fills: the space's color as a wash, falling back to the theme's where the color is unknown.
-  plate(t, w, parent) {
-    const fill = this.fillOf(t, parent ?? w.id);
-    const wash = (level, own) => (typeof fill === "string" && fill.startsWith("#") ? tint(fill, WASH[level]) : own);
-    return {
-      idle: wash("idle", null),
-      hover: wash("hover", t.hover),
-      selected: wash("selected", t.selected),
-    };
-  }
-
-  row({ w, i, g, tree, parent }, t) {
+  row({ w, i, g, tree }, t) {
     const on = w.active;
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
-    const fill = this.fillOf(t, w.id);
-    const plate = this.plate(t, w, parent);
+    const colors = shared("space.colors") ?? {};
+    const color = colors[w.id] ?? "ansi6";
+    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -500,9 +476,8 @@ export default class Spaces extends View {
       .flex_none()
       .justify_center()
       .rounded(8)
-      .when(on, (el) => el.bg(plate.selected))
-      .when(!on && plate.idle !== null, (el) => el.bg(plate.idle))
-      .when(!on, (el) => el.hover((s) => s.bg(plate.hover)))
+      .when(on, (el) => el.bg(t.selected))
+      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -544,8 +519,7 @@ export default class Spaces extends View {
       );
   }
 
-  compact({ w, i, parent }, t) {
-    const plate = this.plate(t, w, parent);
+  compact({ w, i }, t) {
     return railCell(h_flex()
       .id(`space-${w.id}`)
       .relative()
@@ -554,9 +528,8 @@ export default class Spaces extends View {
       .rounded(6)
       .justify_center()
       .items_center()
-      .when(w.active, (el) => el.bg(plate.selected))
-      .when(!w.active && plate.idle !== null, (el) => el.bg(plate.idle))
-      .when(!w.active, (el) => el.hover((s) => s.bg(plate.hover)))
+      .when(w.active, (el) => el.bg(t.selected))
+      .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
       .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
