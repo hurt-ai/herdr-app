@@ -1376,6 +1376,8 @@ impl Vt {
         // slash doesn't stop at the folder before it. A join that leaves the
         // hovered word as it was can't find anything new.
         let mut tried = vec![text[word].to_owned()];
+        // Every join tried, for the unresolved scan below.
+        let mut joins: Vec<(String, Vec<Spot>, usize)> = Vec::new();
         let mut best: Option<(LinkHit, String, Vec<Spot>, usize)> = None;
         // Whether `find` last saw the link we'd return: it may keep what it saw.
         let mut fresh = true;
@@ -1389,6 +1391,7 @@ impl Vt {
                     continue;
                 }
                 tried.push(word.to_owned());
+                joins.push((text.clone(), spots.clone(), at));
                 let Some(found) = self.link_in(&text, &spots, top, at, &mut find, LinkScan::Joined) else { continue };
                 let longest = best.as_ref().map(|b| &b.0).or(hit.as_ref()).map_or(0, |h| h.target.len());
                 fresh = found.target.len() > longest;
@@ -1402,7 +1405,29 @@ impl Vt {
             Some((_, text, spots, at)) => self.link_in(&text, &spots, top, at, &mut find, LinkScan::Joined),
             None if fresh => hit,
             None => self.link_in(&text, &spots, top, at, &mut find, LinkScan::Plain),
-        }.or_else(|| self.link_in(&text, &spots, top, at, &mut find, LinkScan::Unresolved))
+        }.or_else(|| self.unresolved_in(&text, &spots, &joins, top, at, &mut find))
+    }
+
+    /// A path that resolves nowhere here (another machine's), from the joined
+    /// lines first: a program broke it there as it breaks one that exists.
+    /// The longest wins, as with resolved joins; `find` sees the returned one last.
+    fn unresolved_in(&self, text: &str, spots: &[Spot], joins: &[(String, Vec<Spot>, usize)], top: u32, at: usize, find: &mut impl FnMut(&str, usize, LinkScan) -> Option<std::ops::Range<usize>>) -> Option<LinkHit> {
+        let mut best: Option<(usize, usize)> = None;
+        for (i, (text, spots, at)) in joins.iter().enumerate() {
+            if let Some(found) = self.link_in(text, spots, top, *at, find, LinkScan::Unresolved) {
+                if best.is_none_or(|(_, len)| found.target.len() > len) {
+                    best = Some((i, found.target.len()));
+                }
+            }
+        }
+        let plain = self.link_in(text, spots, top, at, find, LinkScan::Unresolved);
+        match best {
+            Some((i, len)) if plain.as_ref().is_none_or(|p| len > p.target.len()) => {
+                let (text, spots, at) = &joins[i];
+                self.link_in(text, spots, top, *at, find, LinkScan::Unresolved)
+            }
+            _ => plain,
+        }
     }
 
     /// Whether the terminal wrapped screen row `y` onto the next.
@@ -3112,6 +3137,30 @@ mod tests {
         let unjoined = |text: &str, at: usize, scan| crate::links::find(text, at).filter(|_| scan == LinkScan::Plain);
         assert_eq!(vt.link_at(8, 0, unjoined).unwrap().target, "/tmp/abc/de");
         assert_eq!(vt.link_at(13, 1, whole), None);
+    }
+
+    #[test]
+    fn an_unresolved_path_a_program_broke_is_offered_whole() {
+        // A path of another machine exists nowhere here: only the unresolved scan takes it,
+        // and it gets the whole path, not the piece on the hovered row.
+        let mut vt = Vt::new(20, 4);
+        vt.write(b"  see /tmp/abc/de\r\n  fg/x.png ok");
+        let elsewhere = |text: &str, at: usize, scan| crate::links::find(text, at).filter(|_| scan == LinkScan::Unresolved);
+        for (col, row) in [(8, 0), (3, 1)] {
+            let hit = vt.link_at(col, row, elsewhere).unwrap();
+            assert_eq!(hit.target, "/tmp/abc/defg/x.png");
+            assert_eq!(hit.spans, vec![(0, 6, 16), (1, 2, 9)]);
+        }
+    }
+
+    #[test]
+    fn an_unresolved_path_on_one_line_stays_as_it_was() {
+        let mut vt = Vt::new(30, 4);
+        vt.write(b"  see /tmp/abc/x.png ok\r\n  next line");
+        let elsewhere = |text: &str, at: usize, scan| crate::links::find(text, at).filter(|_| scan == LinkScan::Unresolved);
+        let hit = vt.link_at(8, 0, elsewhere).unwrap();
+        assert_eq!(hit.target, "/tmp/abc/x.png");
+        assert_eq!(hit.spans, vec![(0, 6, 19)]);
     }
 
     #[test]
