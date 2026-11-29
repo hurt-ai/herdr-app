@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod badge;
+mod bundled_fonts;
 mod bench;
 mod commands;
 mod control;
