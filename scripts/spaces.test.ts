@@ -672,7 +672,7 @@ test("a click on another machine moves the choice, it does not take it back", ()
   expect(chosen(h)).toEqual([["herd.machine", "cloud"], ["herd.machine", ""]]);
 });
 
-// A click on a space chooses the machine that space belongs to as well (116.16: the click always switches the Herd).
+// A click on a space chooses the machine that space belongs to as well.
 test("a click on a cloud space chooses its machine for the Herd list", () => {
   const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
   h.view.render();
@@ -712,7 +712,7 @@ test("in the narrow rail a click on a cloud space cell writes its machine", () =
   expect(h.selects).toEqual([{ id: "r1" }]);
 });
 
-// The needs-you mark on a machine row (116.16 item 5: a red "!" when any space of the machine is blocked).
+// The needs-you mark on a machine row: a red "!" when any space of the machine is blocked.
 test("a machine with a blocked space shows the mark in its wide row", () => {
   const h = withHandle(scrollHarness([{ id: "r1", name: "r1", folder: "/r1", active: true, machine: "cloud", status: "blocked" }]));
   h.view.render();

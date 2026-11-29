@@ -518,7 +518,7 @@ export default class Spaces extends View {
           const index = spaces().findIndex(s => s.id === w.id);
           if (index !== -1) run("space.move", { id: from, index: index + 1 });
         } else if (from === w.id) {
-          // Choosing a space also chooses its machine: the Herd section follows `herd.machine` (116.16).
+          // Choosing a space also chooses its machine: the Herd section follows `herd.machine`.
           setShared("herd.machine", w.machine ?? "");
           run("space.select", { id: w.id });
         }
