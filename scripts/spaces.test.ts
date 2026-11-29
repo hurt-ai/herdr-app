@@ -26,10 +26,13 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   const theme = () => new Proxy({}, { get: () => "#000000" });
   const tracked: unknown[] = [];
   const labels: string[] = [];
+  // The colors each element chain passed to `bg`, by the id the chain was given last: `<id>` -> ["#rrggbb", ...].
+  const backgrounds: Record<string, string[]> = {};
   const element: any = new Proxy({}, { get: (_, method) => (...args: any[]) => {
     if (method === "id") lastId = String(args[0]);
     if (String(method).startsWith("on_")) { handlers[String(method)] = args.at(-1); byId[`${lastId}:${String(method)}`] = args.at(-1); }
     if (method === "track_scroll") tracked.push(args[0]);
+    if (method === "bg" && typeof args[0] === "string") (backgrounds[lastId] ??= []).push(args[0]);
     if (method === "when" && args[0]) args[1](element);
     if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
     return element;
@@ -57,7 +60,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   view.folded = new Set(["cloud"]);
   view.refreshMachines = () => {};
   const cx = { timer: { every() {} }, notify() {}, stop_propagation() { stops++; }, spawn(fn: (cx: unknown) => Promise<unknown>) { tasks.push(fn(cx)); } };
-  return { view, calls, tasks, cx, storage, moves, selects, handlers, byId, shares, stopped: () => stops, snapshot, availability, env, tracked, labels };
+  return { view, calls, tasks, cx, storage, moves, selects, handlers, byId, shares, stopped: () => stops, snapshot, availability, env, tracked, labels, store, backgrounds };
 }
 
 test("git grouping reads refs for normal, detached, unborn and bare worktrees", async () => {
@@ -739,4 +742,41 @@ test("a machine whose spaces work, are done or idle shows no mark", () => {
   narrow.env.layout = { id: "sidebar", size: { px: 100 } };
   narrow.view.render();
   expect(narrow.labels).not.toContain("!");
+});
+
+// The machine color: the chosen space's row carries a stripe in the color stored for its machine under the shared key `machine.colors`.
+const MACHINES = { "": "#111111", cloud: "#abcdef" };
+
+function stripes(spaces: Space[], table: unknown = MACHINES, narrow = false) {
+  const h = withHandle(scrollHarness(spaces));
+  if (table) h.store.set("machine.colors", table);
+  if (narrow) h.env.layout = { id: "sidebar", size: { px: 100 } };
+  h.view.render();
+  return h.backgrounds;
+}
+
+const remote: Space = { id: "r1", name: "r1", folder: "/r1", machine: "cloud", active: true };
+const here: Space = { id: "a", name: "a", folder: "/a", active: true };
+
+test("the chosen space of another machine carries that machine's stripe", () => {
+  expect(stripes([remote])["space-r1"]).toContain("#abcdef");
+});
+
+test("the chosen space of this computer carries this computer's stripe", () => {
+  expect(stripes([here])["space-a"]).toContain("#111111");
+});
+
+test("a space that is not chosen carries no machine stripe", () => {
+  const got = stripes([{ ...remote, active: false }, { ...here, active: true }]);
+  expect(got["space-r1"] ?? []).not.toContain("#abcdef");
+  expect(got["space-a"]).not.toContain("#abcdef");
+});
+
+test("with no machine colors written the chosen space carries no stripe", () => {
+  const got = stripes([remote], null);
+  expect((got["space-r1"] ?? []).filter(c => c === "#abcdef" || c === "#111111")).toEqual([]);
+});
+
+test("in the narrow rail the chosen space's cell carries the stripe too", () => {
+  expect(stripes([remote], MACHINES, true)["space-r1"]).toContain("#abcdef");
 });

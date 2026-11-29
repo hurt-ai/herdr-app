@@ -77,6 +77,9 @@ export function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
+// The color stored for the machine of a space under the shared key `machine.colors` ("" is this computer); none without the key.
+const machineStripe = (w) => shared("machine.colors")?.[w.machine ?? ""] ?? null;
+
 export default class Spaces extends View {
   init(_props, cx) {
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
@@ -481,6 +484,7 @@ export default class Spaces extends View {
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+    const stripe = on ? machineStripe(w) : null;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -491,6 +495,7 @@ export default class Spaces extends View {
       .rounded(8)
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(Boolean(stripe), (el) => el.child(div().absolute().left(0).top(6).bottom(6).w(3).rounded(2).bg(stripe)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -547,6 +552,7 @@ export default class Spaces extends View {
       .items_center()
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(w.active && Boolean(machineStripe(w)), (el) => el.child(div().absolute().left(0).top(4).bottom(4).w(3).rounded(2).bg(machineStripe(w))))
       .on_click(() => {
         setShared("herd.machine", w.machine ?? "");
         run("space.select", { id: w.id });
