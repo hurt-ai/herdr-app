@@ -13,6 +13,11 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   const availability = [{ name: null as string | null, layout: "ready" }];
   const moves: { id: string; index: number }[] = [];
   const handlers: Record<string, (...args: any[]) => void> = {};
+  // The handler a chain registered right after its `.id(...)`, by that id: `<id>:<on_event>`.
+  const byId: Record<string, (...args: any[]) => void> = {};
+  let lastId = "";
+  const shares: [string, unknown][] = [];
+  let stops = 0;
   const env = { layout: null as unknown };
   // The list's scroll position: the requests the view makes are what the sidebar would scroll by.
   const ScrollHandle = { new: () => ({ calls: [] as number[], scroll_to_item(index: number) { this.calls.push(index); } }) };
@@ -20,7 +25,8 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   const tracked: unknown[] = [];
   const labels: string[] = [];
   const element: any = new Proxy({}, { get: (_, method) => (...args: any[]) => {
-    if (String(method).startsWith("on_")) handlers[String(method)] = args.at(-1);
+    if (method === "id") lastId = String(args[0]);
+    if (String(method).startsWith("on_")) { handlers[String(method)] = args.at(-1); byId[`${lastId}:${String(method)}`] = args.at(-1); }
     if (method === "track_scroll") tracked.push(args[0]);
     if (method === "when" && args[0]) args[1](element);
     if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
@@ -41,14 +47,14 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
       moves.push(args);
     },
     ...Array(4).fill(() => element), () => null, () => availability, execGit, () => ({ active: true }), watch,
-    ScrollHandle, theme, () => env.layout, () => {},
+    ScrollHandle, theme, () => env.layout, (key: string, value: unknown) => { shares.push([key, value]); },
   );
   const view = new Spaces();
   view.reconnecting = {};
   view.folded = new Set(["cloud"]);
   view.refreshMachines = () => {};
-  const cx = { timer: { every() {} }, notify() {}, spawn(fn: (cx: unknown) => Promise<unknown>) { tasks.push(fn(cx)); } };
-  return { view, calls, tasks, cx, storage, moves, handlers, snapshot, availability, env, tracked, labels };
+  const cx = { timer: { every() {} }, notify() {}, stop_propagation() { stops++; }, spawn(fn: (cx: unknown) => Promise<unknown>) { tasks.push(fn(cx)); } };
+  return { view, calls, tasks, cx, storage, moves, handlers, byId, shares, stopped: () => stops, snapshot, availability, env, tracked, labels };
 }
 
 test("git grouping reads refs for normal, detached, unborn and bare worktrees", async () => {
@@ -592,4 +598,51 @@ test("space rows keep the full label and omit matching git details after an emoj
   expect(rowLabels("🐼 Herdr-App")).toEqual(["🐼", "🐼 Herdr-App", "topic", "↑2"]);
   expect(rowLabels("✌🏻 topic")).toEqual(["✌🏻", "✌🏻 topic", "herdr-app", "↑2"]);
   expect(rowLabels("🐼 topic", "└─")).toEqual(["🐼 topic", "↑2"]);
+});
+
+
+const chosen = (h: ReturnType<typeof harness>) => h.shares.filter(([key]) => key === "herd.machine");
+
+// A machine's row: the arrow alone folds it; a click on the row chooses the machine, for the Herd list to follow.
+test("a click on a machine's row chooses it and neither folds nor opens it", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  h.view.render();
+  h.byId["machine-cloud:on_click"]({}, h.cx);
+  expect(chosen(h)).toEqual([["herd.machine", "cloud"]]);
+  expect(h.view.folded.has("cloud")).toBe(false);
+  h.view.folded = new Set(["cloud"]);
+  h.view.render();
+  h.byId["machine-cloud:on_click"]({}, h.cx);
+  expect(chosen(h).at(-1)).toEqual(["herd.machine", "cloud"]);
+  expect(h.view.folded.has("cloud")).toBe(true);
+});
+
+test("a click on this computer's row chooses it by the empty name", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  h.view.render();
+  h.byId["machine-local:on_click"]({}, h.cx);
+  expect(chosen(h)).toEqual([["herd.machine", ""]]);
+});
+
+test("the arrow alone folds and opens a machine, and chooses nothing", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  h.view.render();
+  h.byId["machine-fold-cloud:on_click"]({}, h.cx);
+  expect(h.view.folded.has("cloud")).toBe(true);
+  expect(JSON.parse(h.storage.get("machines.folded") ?? "[]")).toEqual(["cloud"]);
+  expect(h.stopped()).toBe(1); // the click does not go on to the row, which would choose the machine
+  h.view.render();
+  h.byId["machine-fold-cloud:on_click"]({}, h.cx);
+  expect(h.view.folded.has("cloud")).toBe(false);
+  expect(chosen(h)).toEqual([]);
+});
+
+test("in the narrow rail a click on a machine's cell chooses it and folds nothing", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  h.env.layout = { id: "sidebar", size: { px: 100 } };
+  h.view.render();
+  h.byId["machine-cloud:on_click"]({}, h.cx);
+  expect(chosen(h)).toEqual([["herd.machine", "cloud"]]);
+  expect(h.view.folded.size).toBe(0);
+  expect(h.byId["machine-fold-cloud:on_click"]).toBeUndefined();
 });
