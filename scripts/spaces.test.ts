@@ -12,6 +12,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   const tasks: Promise<unknown>[] = [];
   const availability = [{ name: null as string | null, layout: "ready" }];
   const moves: { id: string; index: number }[] = [];
+  const selects: { id: string }[] = [];
   const handlers: Record<string, (...args: any[]) => void> = {};
   // The handler a chain registered right after its `.id(...)`, by that id: `<id>:<on_event>`.
   const byId: Record<string, (...args: any[]) => void> = {};
@@ -44,8 +45,9 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
     { setItem(key: string, value: string) { storage.set(key, value); }, getItem(key: string) { return storage.get(key) ?? null; } },
     () => snapshot, () => [],
     (name: string, args: { id: string; index: number }) => {
-      expect(name).toBe("space.move");
-      moves.push(args);
+      expect(["space.move", "space.select", "app.settings", "space.new"].includes(name)).toBe(true);
+      if (name === "space.move") moves.push(args);
+      else if (name === "space.select") selects.push(args);
     },
     ...Array(4).fill(() => element), (key: string) => store.get(key) ?? null, () => availability, execGit, () => ({ active: true }), watch,
     ScrollHandle, theme, () => env.layout, (key: string, value: unknown) => { shares.push([key, value]); store.set(key, value); },
@@ -55,7 +57,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   view.folded = new Set(["cloud"]);
   view.refreshMachines = () => {};
   const cx = { timer: { every() {} }, notify() {}, stop_propagation() { stops++; }, spawn(fn: (cx: unknown) => Promise<unknown>) { tasks.push(fn(cx)); } };
-  return { view, calls, tasks, cx, storage, moves, handlers, byId, shares, stopped: () => stops, snapshot, availability, env, tracked, labels };
+  return { view, calls, tasks, cx, storage, moves, selects, handlers, byId, shares, stopped: () => stops, snapshot, availability, env, tracked, labels };
 }
 
 test("git grouping reads refs for normal, detached, unborn and bare worktrees", async () => {
@@ -668,4 +670,73 @@ test("a click on another machine moves the choice, it does not take it back", ()
   h.view.render();
   h.byId["machine-local:on_click"]({}, h.cx);
   expect(chosen(h)).toEqual([["herd.machine", "cloud"], ["herd.machine", ""]]);
+});
+
+// A click on a space chooses the machine that space belongs to as well (116.16: the click always switches the Herd).
+test("a click on a cloud space chooses its machine for the Herd list", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  h.view.render();
+  h.view.pressed = "r1";
+  h.view.over = "r1";
+  h.byId["space-r1:on_mouse_up"]({}, h.cx);
+  expect(chosen(h)).toEqual([["herd.machine", "cloud"]]);
+  expect(h.selects).toEqual([{ id: "r1" }]);
+});
+
+test("a click on this computer's space chooses it by the empty name", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "r1", ["r1"])));
+  h.view.render();
+  h.view.pressed = "a";
+  h.view.over = "a";
+  h.byId["space-a:on_mouse_up"]({}, h.cx);
+  expect(chosen(h)).toEqual([["herd.machine", ""]]);
+});
+
+test("a click on a space of the chosen machine writes the same machine, not null", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  h.view.render();
+  h.byId["machine-cloud:on_click"]({}, h.cx);
+  h.view.render();
+  h.view.pressed = "r1";
+  h.view.over = "r1";
+  h.byId["space-r1:on_mouse_up"]({}, h.cx);
+  expect(chosen(h)).toEqual([["herd.machine", "cloud"], ["herd.machine", "cloud"]]);
+});
+
+test("in the narrow rail a click on a cloud space cell writes its machine", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  h.env.layout = { id: "sidebar", size: { px: 100 } };
+  h.view.render();
+  h.byId["space-r1:on_click"]({}, h.cx);
+  expect(chosen(h)).toEqual([["herd.machine", "cloud"]]);
+  expect(h.selects).toEqual([{ id: "r1" }]);
+});
+
+// The needs-you mark on a machine row (116.16 item 5: a red "!" when any space of the machine is blocked).
+test("a machine with a blocked space shows the mark in its wide row", () => {
+  const h = withHandle(scrollHarness([{ id: "r1", name: "r1", folder: "/r1", active: true, machine: "cloud", status: "blocked" }]));
+  h.view.render();
+  expect(h.labels).toContain("!");
+});
+
+test("a machine with a blocked space shows the mark on its narrow cell", () => {
+  const h = withHandle(scrollHarness([{ id: "r1", name: "r1", folder: "/r1", active: true, machine: "cloud", status: "blocked" }]));
+  h.env.layout = { id: "sidebar", size: { px: 100 } };
+  h.view.render();
+  expect(h.labels).toContain("!");
+});
+
+test("a machine whose spaces work, are done or idle shows no mark", () => {
+  const spaces = [
+    { id: "r1", name: "r1", folder: "/r1", active: true, machine: "cloud", status: "working" },
+    { id: "r2", name: "r2", folder: "/r2", machine: "cloud", status: "done" },
+    { id: "r3", name: "r3", folder: "/r3", machine: "cloud", status: "idle" },
+  ];
+  const wide = withHandle(scrollHarness(spaces));
+  wide.view.render();
+  expect(wide.labels).not.toContain("!");
+  const narrow = withHandle(scrollHarness(spaces));
+  narrow.env.layout = { id: "sidebar", size: { px: 100 } };
+  narrow.view.render();
+  expect(narrow.labels).not.toContain("!");
 });
