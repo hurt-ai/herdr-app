@@ -17,6 +17,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   const byId: Record<string, (...args: any[]) => void> = {};
   let lastId = "";
   const shares: [string, unknown][] = [];
+  const store = new Map<string, unknown>();
   let stops = 0;
   const env = { layout: null as unknown };
   // The list's scroll position: the requests the view makes are what the sidebar would scroll by.
@@ -46,8 +47,8 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
       expect(name).toBe("space.move");
       moves.push(args);
     },
-    ...Array(4).fill(() => element), () => null, () => availability, execGit, () => ({ active: true }), watch,
-    ScrollHandle, theme, () => env.layout, (key: string, value: unknown) => { shares.push([key, value]); },
+    ...Array(4).fill(() => element), (key: string) => store.get(key) ?? null, () => availability, execGit, () => ({ active: true }), watch,
+    ScrollHandle, theme, () => env.layout, (key: string, value: unknown) => { shares.push([key, value]); store.set(key, value); },
   );
   const view = new Spaces();
   view.reconnecting = {};
@@ -610,11 +611,12 @@ test("a click on a machine's row chooses it and neither folds nor opens it", () 
   h.byId["machine-cloud:on_click"]({}, h.cx);
   expect(chosen(h)).toEqual([["herd.machine", "cloud"]]);
   expect(h.view.folded.has("cloud")).toBe(false);
-  h.view.folded = new Set(["cloud"]);
-  h.view.render();
-  h.byId["machine-cloud:on_click"]({}, h.cx);
-  expect(chosen(h).at(-1)).toEqual(["herd.machine", "cloud"]);
-  expect(h.view.folded.has("cloud")).toBe(true);
+  const folded = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  folded.view.folded = new Set(["cloud"]);
+  folded.view.render();
+  folded.byId["machine-cloud:on_click"]({}, folded.cx);
+  expect(chosen(folded)).toEqual([["herd.machine", "cloud"]]);
+  expect(folded.view.folded.has("cloud")).toBe(true);
 });
 
 test("a click on this computer's row chooses it by the empty name", () => {
@@ -645,4 +647,25 @@ test("in the narrow rail a click on a machine's cell chooses it and folds nothin
   expect(chosen(h)).toEqual([["herd.machine", "cloud"]]);
   expect(h.view.folded.size).toBe(0);
   expect(h.byId["machine-fold-cloud:on_click"]).toBeUndefined();
+});
+
+test("a second click on the chosen machine takes the choice back, as the first one made it", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  h.view.render();
+  h.byId["machine-cloud:on_click"]({}, h.cx);
+  h.view.render();
+  h.byId["machine-cloud:on_click"]({}, h.cx);
+  expect(chosen(h)).toEqual([["herd.machine", "cloud"], ["herd.machine", null]]);
+  h.view.render();
+  h.byId["machine-cloud:on_click"]({}, h.cx);
+  expect(chosen(h).at(-1)).toEqual(["herd.machine", "cloud"]);
+});
+
+test("a click on another machine moves the choice, it does not take it back", () => {
+  const h = withHandle(scrollHarness(spaceList(["a", "r1"], "a", ["r1"])));
+  h.view.render();
+  h.byId["machine-cloud:on_click"]({}, h.cx);
+  h.view.render();
+  h.byId["machine-local:on_click"]({}, h.cx);
+  expect(chosen(h)).toEqual([["herd.machine", "cloud"], ["herd.machine", ""]]);
 });

@@ -388,8 +388,9 @@ export default class Spaces extends View {
         .when(picked, el => el.bg(t.selected))
         .on_click((_e, cx) => {
           if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
-          // The row chooses the machine for the lists beside it (the Herd list follows `herd.machine`); folding is the arrow's.
-          setShared("herd.machine", m ?? "");
+          // The row chooses the machine for the lists beside it (the Herd list follows `herd.machine`), a second click on
+          // the chosen one takes the choice back (null); folding is the arrow's.
+          setShared("herd.machine", picked ? null : (m ?? ""));
           cx.notify();
         })
         .when(machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
