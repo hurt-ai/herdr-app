@@ -2,6 +2,10 @@
 use gpui::{prelude::*, *};
 use std::borrow::Cow;
 
+#[path = "../src/bundled_fonts.rs"]
+#[allow(dead_code)]
+mod bundled_fonts;
+
 struct Doc(SharedString);
 impl Render for Doc {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -42,8 +46,9 @@ fn main() {
         std::sync::Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
+    // The fonts the app loads at start, the way it loads them.
     cx.text_system()
-        .add_fonts(vec![Cow::Borrowed(include_bytes!("../assets/fonts/Geist.ttf") as &[u8])])
+        .add_fonts(bundled_fonts::BUNDLED_FONTS.iter().map(|font| Cow::Borrowed(*font)).collect())
         .unwrap();
     let words = "Хорошо плохо риск good bad risk";
     let plain = ink(&mut cx, words);
