@@ -77,14 +77,18 @@ export default class Settings extends View {
     herd_row_opacity: { kind: "percent", default: 100, min: 30, max: 100, step: 10 },
   };
 
+  static headRowFits(f, value) {
+    return f.kind === "bool" ? typeof value === "boolean" : Number.isInteger(value) && value >= f.min && value <= f.max;
+  }
+
+  // A saved value the mod would not take shows as the default, the same as the mod applies.
   static farmHeadRow(person) {
-    return Object.fromEntries(Object.entries(Settings.HEAD_ROW).map(([key, f]) => [key, person[key] ?? f.default]));
+    return Object.fromEntries(Object.entries(Settings.HEAD_ROW).map(([key, f]) => [key, Settings.headRowFits(f, person[key]) ? person[key] : f.default]));
   }
 
   static farmHeadRowSet(person, key, value) {
     const f = Settings.HEAD_ROW[key];
-    const fits = f && (f.kind === "bool" ? typeof value === "boolean" : Number.isInteger(value) && value >= f.min && value <= f.max);
-    if (!fits) throw new Error(`unknown ${key}: ${value}`);
+    if (!f || !Settings.headRowFits(f, value)) throw new Error(`unknown ${key}: ${value}`);
     if (value === f.default) delete person[key];
     else person[key] = value;
     return person;

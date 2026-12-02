@@ -167,3 +167,9 @@ test("farm: the strength steps by ten and stops at the ends of its range", () =>
   expect(Settings.farmOpacityStep(90, 1)).toBe(100);
   expect(Settings.farmOpacityStep(100, 1)).toBe(100);
 });
+
+test("farm: a saved head row value outside its range or of a wrong type shows as the default, as the mod applies it", () => {
+  for (const bad of [5, 29, 101, 400, 55.5, "60", null]) expect(Settings.farmHeadRow({ herd_row_opacity: bad }).herd_row_opacity).toBe(100);
+  expect(Settings.farmHeadRow({ herd_row_account: "no", herd_row_effort: 1 })).toEqual({ herd_row_account: true, herd_row_effort: false, herd_row_opacity: 100 });
+  expect(Settings.farmHeadRow({ herd_row_opacity: 30 }).herd_row_opacity).toBe(30);
+});
