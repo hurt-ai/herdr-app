@@ -22,6 +22,7 @@ import {
   scale, gradient, openDialog, dosPath, setApp,
 } from "./kit.js";
 import { userName } from "./taskbar.js";
+import { machineName } from "./machine.js";
 
 const KIND_TITLE = {
   run: "Run",
@@ -341,7 +342,7 @@ export default class Dialog {
               .gap(u(10))
               .flex_wrap()
               .children([null, ...this.machines.map((m) => m.name)].map((m, i) =>
-                this.radio(u, `m${i}`, m ?? "This computer", this.machine === m, () => (this.machine = m)),
+                this.radio(u, `m${i}`, machineName(m, shared("machine.alias")), this.machine === m, () => (this.machine = m)),
               )),
           )
       : null;
@@ -769,7 +770,7 @@ export default class Dialog {
   renderNetwork(u) {
     const items = [
       { label: "Entire Network", icon: "network", act: null },
-      { label: "This computer", icon: "computer", act: { dialog: { kind: "prompt", title: "New Space", text: "Type a name for the new space:", icon: "folder", command: { name: "space.new", args: { machine: "" } } } } },
+      { label: machineName(null, shared("machine.alias")), icon: "computer", act: { dialog: { kind: "prompt", title: "New Space", text: "Type a name for the new space:", icon: "folder", command: { name: "space.new", args: { machine: "" } } } } },
       ...this.machines.map((m) => ({
         label: m.name,
         icon: "computer",
