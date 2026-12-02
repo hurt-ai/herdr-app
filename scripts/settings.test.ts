@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 const source = await readFile(new URL("../defaults/frame/settings/main.js", import.meta.url), "utf8");
 // settings.json as the mod sees it through readTextFile / writeTextFile.
 const disk: { raw: string | null; writes: number; fail?: string; readFail?: string; toasts: any[] } = { raw: null, writes: 0, toasts: [] };
+const store: Record<string, unknown> = {};
 const values: Record<string, any> = {
   View: class {},
   appHome: () => "/home",
@@ -13,6 +14,8 @@ const values: Record<string, any> = {
     if (disk.readFail) throw new Error(disk.readFail);
     return disk.raw;
   },
+  setShared: (key: string, value: unknown) => { store[key] = value; },
+  shared: (key: string) => store[key],
   writeTextFile: async (_path: string, text: string, expected: string | null) => {
     disk.writes++;
     if (disk.fail) throw new Error(disk.fail);
@@ -105,4 +108,35 @@ test("farm: Download off and an empty limit remove their keys; a limit that isn'
   expect(Settings.farmDownloadSet({ files_download: true }, false)).toEqual({});
   expect(Settings.farmLimitSet({ files_download_limit_mb: 500 }, "")).toEqual({});
   for (const bad of ["0", "-5", "1.5", "lots"]) expect(() => Settings.farmLimitSet({}, bad)).toThrow();
+});
+
+
+/** Presses Save in the name field of This computer with `typed` in it; what the window stored. */
+function saveName(typed: string) {
+  for (const key of Object.keys(store)) delete store[key];
+  const view = new Settings();
+  view.localEdit = { name: typed };
+  let notified = 0;
+  view.handle = { focus() {} };
+  view.saveLocalName({ notify: () => notified++ });
+  return { stored: store["machine.alias"], edit: view.localEdit, notified };
+}
+
+test("the name of this computer is stored under machine.alias and the field closes", () => {
+  expect(saveName("  Studio ")).toEqual({ stored: "Studio", edit: null, notified: 1 });
+});
+
+test("a name is one line of at most forty characters", () => {
+  expect(saveName("Studio\n  room  two").stored).toBe("Studio room two");
+  expect(saveName("x".repeat(60)).stored).toBe("x".repeat(40));
+});
+
+test("a blank name clears the alias, so This computer is called what it was", () => {
+  expect(saveName("   ").stored).toBe("");
+  expect(saveName("").stored).toBe("");
+});
+
+test("saving the name of this computer writes nothing else", () => {
+  saveName("Studio");
+  expect(Object.keys(store)).toEqual(["machine.alias"]);
 });
