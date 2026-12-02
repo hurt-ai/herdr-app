@@ -2,7 +2,10 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, InputState, Input, Popup } from "gpui-base";
-import { hc, run, theme, themes, fonts, updates, telemetry, settings, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, notify, window } from "herdr";
+import { hc, run, theme, themes, fonts, updates, telemetry, settings, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, notify, window, setShared } from "herdr";
+const aliasOf = () => { const v = shared("machine.alias"); return typeof v === "string" && v.trim() !== "" ? v.trim() : null; };
+// What a typed name for this computer becomes: one line, no blanks around it, at most 40 characters; "" for no name.
+const aliasName = (text) => (typeof text === "string" ? text.replace(/\s+/g, " ").trim().slice(0, 40).trim() : "");
 
 const I = (name) => `frame/settings/${name}.svg`;
 
@@ -76,10 +79,11 @@ export default class Settings extends View {
     this.renameInput = InputState.new();
     this.renameInput.on("focus", (_e, cx) => { this.renameFocused = true; cx.notify(); });
     this.renameInput.on("blur", (_e, cx) => { this.renameFocused = false; cx.notify(); });
-    this.renameInput.on("change", (_e, cx) => { if (this.machineEdit?.action === "rename") this.machineEdit.name = this.renameInput.value(); cx.notify(); });
+    this.renameInput.on("change", (_e, cx) => { if (this.machineEdit?.action === "rename") this.machineEdit.name = this.renameInput.value(); else if (this.localEdit) this.localEdit.name = this.renameInput.value(); cx.notify(); });
     this.renameInput.on("submit", (_e, cx) => {
       const edit = this.machineEdit;
       if (edit?.action === "rename") this.machineAction(edit.machine, "rename", cx, edit.name);
+      else if (this.localEdit) this.saveLocalName(cx);
     });
     this.limitInput = InputState.new({ placeholder: "No limit" });
     this.limitInput.on("focus", (_e, cx) => { this.limitFocused = true; cx.notify(); });
@@ -96,6 +100,7 @@ export default class Settings extends View {
     this.machineBusy = {};
     this.machineResults = {};
     this.machineEdit = null;
+    this.localEdit = null;
     this.machineNotice = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -678,6 +683,7 @@ export default class Settings extends View {
     this.machineBusy[machine] = action;
     delete this.machineResults[machine];
     this.machineEdit = null;
+    this.localEdit = null;
     this.handle.focus();
     cx.notify();
     cx.spawn(async (cx) => {
@@ -782,12 +788,51 @@ export default class Settings extends View {
     return row;
   }
 
+  // This computer, as a machine row: the name the person gave it (`machine.alias`, shared with the mods that say where a
+  // thing is), a Rename button, and the name field after it is pressed. Nothing here reaches the core: only the window's label changes.
+  localRow(t, version) {
+    const alias = aliasOf();
+    const edit = this.localEdit;
+    const rename = this.button(t, "st-m-rename-local", "Rename", (_e, cx) => {
+      this.localEdit = { name: alias ?? "" };
+      this.renameInput.set_value(alias ?? "");
+      this.renameInput.set_selected_range({ start: 0, end: encodeURIComponent(alias ?? "").replace(/%[0-9A-F]{2}/g, "_").length });
+      this.renameFocused = true;
+      this.renameInput.focus();
+      cx.notify();
+    });
+    const row = v_flex().w_full().py(12).gap(8).border_b(1).border_color(t.border)
+      .child(h_flex().gap(10).items_center()
+        .child(div().w(7).h(7).flex_none().rounded(4).bg(t.ansi2))
+        .child(v_flex().flex_1().min_w(0).gap(3)
+          .child(div().text_size(14).text_color(t.foreground).child(alias ?? "This computer"))
+          .child(div().text_size(12.5).text_color(t.dim).child(`Connected · ${version ? `hc ${version}` : "hc version unknown"}`)))
+        .child(h_flex().gap(6).items_center().flex_none().child(rename)));
+    if (edit) {
+      const cancel = this.button(t, "st-m-cancel-local", "Cancel", (_e, cx) => { this.localEdit = null; this.handle.focus(); cx.notify(); });
+      row.child(v_flex().gap(6)
+        .child(div().text_size(12).text_color(t.dim).child("Name shown for this computer in this window (empty: This computer)"))
+        .child(h_flex().gap(6).items_center()
+          .child(Input.new(this.renameInput).flex_1().min_w(0).h(32).px(10).rounded(7).border_1().border_color(this.renameFocused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground))
+          .child(cancel).child(this.button(t, "st-m-save-local", "Save", (_e, cx) => this.saveLocalName(cx)))));
+    }
+    return row;
+  }
+
+  // Stores the typed name under `machine.alias` (a blank one clears it) and closes the field.
+  saveLocalName(cx) {
+    setShared("machine.alias", aliasName(this.localEdit?.name));
+    this.localEdit = null;
+    this.handle.focus();
+    cx.notify();
+  }
+
   machines(t) {
     const version = updates().core.version;
     return v_flex().w_full()
       .child(this.heading(t, "Machines"))
       .child(div().pb(8).text_size(12.5).line_height("18px").text_color(t.dim).child("Your computers, reached over ssh. Their terminals keep running when you disconnect."))
-      .child(this.row(t, "This computer", `Connected · ${version ? `hc ${version}` : "hc version unknown"}`, div().w(7).h(7).rounded(4).bg(t.ansi2)))
+      .child(this.localRow(t, version))
       .children((this.machineList ?? []).map((m) => this.machineRow(t, m, version)))
       .when(this.machineList === null && !this.machineError, (el) => el.child(h_flex().py(14).gap(8).items_center().child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size(12.5).text_color(t.dim).child("Reading machines…"))))
       .when(this.machineList?.length === 0, (el) => el.child(div().py(14).text_size(12.5).text_color(t.dim).child("No other machines yet.")))
@@ -1016,6 +1061,7 @@ export default class Settings extends View {
               this.section = s.id;
               this.picking = null;
               this.machineEdit = null;
+              this.localEdit = null;
               this.handle.focus();
               if (s.id === "machines") cx.spawn(async (cx) => { await this.loadMachines(); cx.notify(); });
               cx.notify();
@@ -1040,8 +1086,8 @@ export default class Settings extends View {
       .items_start()
       .on_key_down((e, cx) => {
         const k = e.key;
-        if (this.machineEdit) {
-          if (k === "escape") this.machineEdit = null;
+        if (this.machineEdit || this.localEdit) {
+          if (k === "escape") { this.machineEdit = null; this.localEdit = null; }
           else return;
           this.handle.focus();
           cx.stop_propagation();

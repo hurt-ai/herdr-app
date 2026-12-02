@@ -553,6 +553,9 @@ fn describe_with_values(
     setup: Option<&str>,
 ) -> anyhow::Result<String> {
     let calls = Rc::new(RefCell::new(Calls::default()));
+    if let Some(Value::Object(seeded)) = values.get("shared") {
+        calls.borrow_mut().shared = seeded.clone().into_iter().collect();
+    }
     static NEXT_STORE: AtomicU64 = AtomicU64::new(0);
     let policy = Policy::new()
         .with_storage_path(staged.0.join(format!("store-{}.json", NEXT_STORE.fetch_add(1, Ordering::Relaxed))))
@@ -1715,4 +1718,75 @@ fn status_bar_counts_agents_in_the_singular_and_the_plural(cx: &mut TestAppConte
     let tree = describe_with_values(cx, &staged, "mods/workspace-status", two, None).unwrap();
     assert!(tree.contains("2 agents"), "two agents are plural: {tree}");
     assert!(tree.contains("2 need you") && !tree.contains("2 needs you"), "two blocked agents need you: {tree}");
+}
+
+
+// The name the person gave this computer (`machine.alias` in the shared store) stands where the mods say "This computer".
+fn named(alias: Option<&str>) -> BTreeMap<String, Value> {
+    let mut values = fixture(true, props(), updates("current", "current"));
+    if let Some(alias) = alias {
+        values.insert("shared".into(), json!({ "machine.alias": alias }));
+    }
+    values
+}
+
+#[gpui::test]
+fn spaces_names_this_computer_as_the_person_named_it(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let tree = describe_with_values(cx, &staged, "mods/spaces", named(None), None).unwrap();
+    assert!(tree.contains("This computer"), "no name given, the header says so: {tree}");
+    let tree = describe_with_values(cx, &staged, "mods/spaces", named(Some("Studio")), None).unwrap();
+    assert!(tree.contains("Studio") && !tree.contains("This computer"), "the name stands in the header: {tree}");
+    let tree = describe_with_values(cx, &staged, "mods/spaces", named(Some("   ")), None).unwrap();
+    assert!(tree.contains("This computer"), "a blank name is no name: {tree}");
+}
+
+#[gpui::test]
+fn the_status_bar_names_this_computer_as_the_person_named_it(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let tree = describe_with_values(cx, &staged, "mods/workspace-status", named(None), None).unwrap();
+    assert!(tree.contains("This computer"), "{tree}");
+    let tree = describe_with_values(cx, &staged, "mods/workspace-status", named(Some("Studio")), None).unwrap();
+    assert!(tree.contains("Studio") && !tree.contains("This computer"), "{tree}");
+}
+
+#[gpui::test]
+fn the_welcome_list_names_this_computer_as_the_person_named_it(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let page = Some("this.page = 2;");
+    let tree = describe_with_values(cx, &staged, "frame/welcome", named(None), page).unwrap();
+    assert!(tree.contains("This computer"), "{tree}");
+    let tree = describe_with_values(cx, &staged, "frame/welcome", named(Some("Studio")), page).unwrap();
+    assert!(tree.contains("Studio") && !tree.contains("This computer"), "{tree}");
+}
+
+fn machines_section(alias: Option<&str>) -> BTreeMap<String, Value> {
+    let mut p = props();
+    p["section"] = json!("machines");
+    let mut values = named(alias);
+    values.insert("props".into(), p);
+    values
+}
+
+#[gpui::test]
+fn settings_offers_to_rename_this_computer_like_any_machine(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let tree = describe_with_values(cx, &staged, "frame/settings", machines_section(None), None).unwrap();
+    assert!(tree.contains("st-m-rename-local") && tree.contains("This computer"), "{tree}");
+    let tree = describe_with_values(cx, &staged, "frame/settings", machines_section(Some("Studio")), None).unwrap();
+    assert!(tree.contains("st-m-rename-local") && tree.contains("Studio") && !tree.contains("This computer"), "{tree}");
+}
+
+#[gpui::test]
+fn settings_asks_for_the_name_of_this_computer_only_after_rename_is_pressed(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let tree = describe_with_values(cx, &staged, "frame/settings", machines_section(None), None).unwrap();
+    assert!(!tree.contains("st-m-save-local") && !tree.contains("st-m-cancel-local"), "{tree}");
+    let tree = describe_with_values(cx, &staged, "frame/settings", machines_section(None), Some("this.localEdit = { name: '' };")).unwrap();
+    assert!(tree.contains("st-m-save-local") && tree.contains("st-m-cancel-local"), "{tree}");
 }
