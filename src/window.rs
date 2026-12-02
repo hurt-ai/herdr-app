@@ -2384,7 +2384,7 @@ impl AppWindow {
                     if notify {
                         tracing::warn!("layout on {machine:?} unavailable: {error}");
                         slot.notified_error = Some(error.clone());
-                        self.layout_notice("Layout unavailable", &format!("{}: {error}", if machine.is_empty() { "This machine" } else { &machine }), window, cx);
+                        self.layout_notice("Layout unavailable", &format!("{}: {error}", machine_label(&machine, mods::shared("machine.alias").as_ref().and_then(|v| v.as_str()))), window, cx);
                     }
                     continue;
                 }
@@ -6367,6 +6367,14 @@ fn reconcile_core_update_error(dismissed: &mut Option<String>, core: &crate::upd
     }
 }
 
+/// What a notice calls a machine: its connection name; this one by the name its person gave it (`machine.alias`), else "This machine".
+fn machine_label(machine: &str, alias: Option<&str>) -> String {
+    if !machine.is_empty() {
+        return machine.into();
+    }
+    alias.map(str::trim).filter(|a| !a.is_empty()).unwrap_or("This machine").into()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -6381,6 +6389,22 @@ mod tests {
 
     use gpui::{div, point, px, size, Context, IntoElement, Render, TestAppContext, Window};
     use gpui::prelude::*;
+
+    #[test]
+    fn a_notice_calls_this_machine_by_the_name_its_person_gave_it() {
+        use super::machine_label;
+        assert_eq!(machine_label("", Some("Studio")), "Studio");
+        assert_eq!(machine_label("", Some("  Studio ")), "Studio");
+        assert_eq!(machine_label("mini", Some("Studio")), "mini");
+    }
+
+    #[test]
+    fn a_notice_keeps_the_placeholder_for_this_machine_without_a_usable_name() {
+        use super::machine_label;
+        assert_eq!(machine_label("", None), "This machine");
+        assert_eq!(machine_label("", Some("   ")), "This machine");
+        assert_eq!(machine_label("mini", None), "mini");
+    }
 
     #[test]
     fn close_only_walks_hidden_children_on_older_cores() {
