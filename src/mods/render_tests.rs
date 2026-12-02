@@ -1790,3 +1790,58 @@ fn settings_asks_for_the_name_of_this_computer_only_after_rename_is_pressed(cx: 
     let tree = describe_with_values(cx, &staged, "frame/settings", machines_section(None), Some("this.localEdit = { name: '' };")).unwrap();
     assert!(tree.contains("st-m-save-local") && tree.contains("st-m-cancel-local"), "{tree}");
 }
+
+// The same name stands where the narrow Spaces rail and the Windows 98 layout say where a thing is.
+fn narrow_rail(alias: Option<&str>) -> BTreeMap<String, Value> {
+    fn narrow(node: &mut Value) -> bool {
+        if node["id"] == "sidebar" {
+            node["size"]["px"] = json!(56);
+            return true;
+        }
+        node["children"].as_array_mut().is_some_and(|kids| kids.iter_mut().any(narrow))
+    }
+    let mut values = named(alias);
+    assert!(narrow(values.get_mut("layout").unwrap()), "the shipped layout has a sidebar");
+    values
+}
+
+#[gpui::test]
+fn the_narrow_spaces_rail_names_this_computer_as_the_person_named_it(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let tree = describe_with_values(cx, &staged, "mods/spaces", narrow_rail(None), None).unwrap();
+    assert!(tree.contains("This computer"), "no name given, the rail hint says so: {tree}");
+    let tree = describe_with_values(cx, &staged, "mods/spaces", narrow_rail(Some("Studio")), None).unwrap();
+    assert!(tree.contains("Studio") && !tree.contains("This computer"), "the name stands in the rail hint: {tree}");
+}
+
+fn win98_dialog(kind: &str, alias: Option<&str>) -> BTreeMap<String, Value> {
+    let mut values = named(alias);
+    values.insert("props".into(), json!({
+        "role": "dialog", "kind": kind, "title": "New Space", "text": "Type a name:", "icon": "folder",
+        "machines": true, "command": {"name": "space.new", "args": {}},
+    }));
+    values
+}
+
+const WIN98_TWO_MACHINES: &str = "this.role.machines = [{ name: 'mini' }];";
+
+#[gpui::test]
+fn the_win98_new_space_dialog_names_this_computer_as_the_person_named_it(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let tree = describe_with_values(cx, &staged, "mods/win98", win98_dialog("prompt", None), Some(WIN98_TWO_MACHINES)).unwrap();
+    assert!(tree.contains("This computer") && tree.contains("mini"), "no name given: {tree}");
+    let tree = describe_with_values(cx, &staged, "mods/win98", win98_dialog("prompt", Some("Studio")), Some(WIN98_TWO_MACHINES)).unwrap();
+    assert!(tree.contains("Studio") && tree.contains("mini") && !tree.contains("This computer"), "{tree}");
+}
+
+#[gpui::test]
+fn the_win98_network_window_names_this_computer_as_the_person_named_it(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let tree = describe_with_values(cx, &staged, "mods/win98", win98_dialog("network", None), Some(WIN98_TWO_MACHINES)).unwrap();
+    assert!(tree.contains("This computer") && tree.contains("mini"), "no name given: {tree}");
+    let tree = describe_with_values(cx, &staged, "mods/win98", win98_dialog("network", Some("Studio")), Some(WIN98_TWO_MACHINES)).unwrap();
+    assert!(tree.contains("Studio") && tree.contains("mini") && !tree.contains("This computer"), "{tree}");
+}
