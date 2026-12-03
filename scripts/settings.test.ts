@@ -452,3 +452,36 @@ test("saving the name of this computer writes nothing else", () => {
   saveName("Studio");
   expect(Object.keys(store)).toEqual(["machine.alias"]);
 });
+
+test("farm: with the keys unset, a head's row shows the account mark, hides the reasoning level and draws at full strength", () => {
+  expect(Settings.farmHeadRow({})).toEqual({ herd_row_account: true, herd_row_effort: false, herd_row_opacity: 100 });
+});
+
+test("farm: the head row's switches and strength are saved and survive writes of other settings", async () => {
+  const { view } = await change('{"font_size": 15}', (q) => Settings.farmHeadRowSet(Settings.farmHeadRowSet(Settings.farmHeadRowSet(q, "herd_row_account", false), "herd_row_effort", true), "herd_row_opacity", 60));
+  expect(JSON.parse(disk.raw!)).toEqual({ font_size: 15, herd_row_account: false, herd_row_effort: true, herd_row_opacity: 60 });
+  expect(Settings.farmHeadRow(view.person)).toEqual({ herd_row_account: false, herd_row_effort: true, herd_row_opacity: 60 });
+});
+
+test("farm: back to a default the head row's key is removed; a value outside the key's range is refused", () => {
+  expect(Settings.farmHeadRowSet({ herd_row_account: false }, "herd_row_account", true)).toEqual({});
+  expect(Settings.farmHeadRowSet({ herd_row_effort: true }, "herd_row_effort", false)).toEqual({});
+  expect(Settings.farmHeadRowSet({ herd_row_opacity: 60 }, "herd_row_opacity", 100)).toEqual({});
+  for (const bad of [0, 29, 101, 55.5, "60", null]) expect(() => Settings.farmHeadRowSet({}, "herd_row_opacity", bad)).toThrow();
+  expect(() => Settings.farmHeadRowSet({}, "herd_row_account", "yes")).toThrow();
+  expect(() => Settings.farmHeadRowSet({}, "herd_row_color", "red")).toThrow();
+});
+
+test("farm: the strength steps by ten and stops at the ends of its range", () => {
+  expect(Settings.farmOpacityStep(100, -1)).toBe(90);
+  expect(Settings.farmOpacityStep(40, -1)).toBe(30);
+  expect(Settings.farmOpacityStep(30, -1)).toBe(30);
+  expect(Settings.farmOpacityStep(90, 1)).toBe(100);
+  expect(Settings.farmOpacityStep(100, 1)).toBe(100);
+});
+
+test("farm: a saved head row value outside its range or of a wrong type shows as the default, as the mod applies it", () => {
+  for (const bad of [5, 29, 101, 400, 55.5, "60", null]) expect(Settings.farmHeadRow({ herd_row_opacity: bad }).herd_row_opacity).toBe(100);
+  expect(Settings.farmHeadRow({ herd_row_account: "no", herd_row_effort: 1 })).toEqual({ herd_row_account: true, herd_row_effort: false, herd_row_opacity: 100 });
+  expect(Settings.farmHeadRow({ herd_row_opacity: 30 }).herd_row_opacity).toBe(30);
+});
