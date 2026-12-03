@@ -434,6 +434,19 @@ pub struct Person {
     /// Largest download in MB; unset means no limit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files_download_limit_mb: Option<u32>,
+    /// The account number in a head's row of the Herd panel; on is not written.
+    #[serde(skip_serializing_if = "is_true")]
+    pub herd_row_account: bool,
+    /// The reasoning level in a head's row; off is not written.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub herd_row_effort: bool,
+    /// Strength of a head's row captions in percent, 30..100; full strength is not written.
+    #[serde(skip_serializing_if = "is_full_strength")]
+    pub herd_row_opacity: u8,
+}
+
+fn is_full_strength(v: &u8) -> bool {
+    *v == 100
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -532,6 +545,9 @@ impl Default for Person {
             other_md_open: OtherMdOpen::Herdr,
             files_download: false,
             files_download_limit_mb: None,
+            herd_row_account: true,
+            herd_row_effort: false,
+            herd_row_opacity: 100,
         }
     }
 }
@@ -588,6 +604,10 @@ pub struct Settings {
     pub files_download: bool,
     /// Largest download in MB, or none.
     pub files_download_limit_mb: Option<u32>,
+    /// A head's row in the Herd panel: the account number, the reasoning level, and the captions' strength in percent.
+    pub herd_row_account: bool,
+    pub herd_row_effort: bool,
+    pub herd_row_opacity: u8,
 }
 
 /// Attention sounds: when an agent needs you, and when one finished while you
@@ -641,6 +661,9 @@ impl Default for Settings {
             other_md_open: OtherMdOpen::Herdr,
             files_download: false,
             files_download_limit_mb: None,
+            herd_row_account: true,
+            herd_row_effort: false,
+            herd_row_opacity: 100,
         }
     }
 }
@@ -690,6 +713,9 @@ impl Settings {
             other_md_open: person.other_md_open,
             files_download: person.files_download,
             files_download_limit_mb: person.files_download_limit_mb,
+            herd_row_account: person.herd_row_account,
+            herd_row_effort: person.herd_row_effort,
+            herd_row_opacity: person.herd_row_opacity,
         }
     }
 }
@@ -985,6 +1011,30 @@ mod tests {
         let restored: Person = serde_json::from_str(&saved).unwrap();
         assert!(Settings::compose(&restored, &crate::layout::Look::default(), true).font_ligatures);
         assert!(serde_json::from_str::<Person>(r#"{"font_ligatures":"yes"}"#).is_err());
+    }
+
+    #[test]
+    fn farm_head_row_shows_the_account_hides_the_effort_and_draws_at_full_strength_until_saved() {
+        let quiet: Person = serde_json::from_str("{}").unwrap();
+        let written = serde_json::to_value(&quiet).unwrap();
+        for key in ["herd_row_account", "herd_row_effort", "herd_row_opacity"] {
+            assert_eq!(written.get(key), None, "{key}");
+        }
+        let s = Settings::compose(&quiet, &crate::layout::Look::default(), true);
+        assert!(s.herd_row_account);
+        assert!(!s.herd_row_effort);
+        assert_eq!(s.herd_row_opacity, 100);
+        let person: Person = serde_json::from_str(r#"{"herd_row_account":false,"herd_row_effort":true,"herd_row_opacity":60}"#).unwrap();
+        let saved = serde_json::to_value(&person).unwrap();
+        assert_eq!(saved["herd_row_account"], false);
+        assert_eq!(saved["herd_row_effort"], true);
+        assert_eq!(saved["herd_row_opacity"], 60);
+        let s = Settings::compose(&person, &crate::layout::Look::default(), true);
+        assert!(!s.herd_row_account);
+        assert!(s.herd_row_effort);
+        assert_eq!(s.herd_row_opacity, 60);
+        assert!(serde_json::from_str::<Person>(r#"{"herd_row_account":"yes"}"#).is_err());
+        assert!(serde_json::from_str::<Person>(r#"{"herd_row_opacity":-1}"#).is_err());
     }
 
     #[test]

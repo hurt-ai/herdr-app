@@ -69,6 +69,36 @@ export default class Settings extends View {
     return person;
   }
 
+  // A head's row in the Herd panel: the account number and the reasoning level can be switched, the captions' strength
+  // (percent) stepped. A default stays out of settings.json, the Rust side serializes it away too.
+  static HEAD_ROW = {
+    herd_row_account: { kind: "bool", default: true },
+    herd_row_effort: { kind: "bool", default: false },
+    herd_row_opacity: { kind: "percent", default: 100, min: 30, max: 100, step: 10 },
+  };
+
+  static headRowFits(f, value) {
+    return f.kind === "bool" ? typeof value === "boolean" : Number.isInteger(value) && value >= f.min && value <= f.max;
+  }
+
+  // A saved value the mod would not take shows as the default, the same as the mod applies.
+  static farmHeadRow(person) {
+    return Object.fromEntries(Object.entries(Settings.HEAD_ROW).map(([key, f]) => [key, Settings.headRowFits(f, person[key]) ? person[key] : f.default]));
+  }
+
+  static farmHeadRowSet(person, key, value) {
+    const f = Settings.HEAD_ROW[key];
+    if (!f || !Settings.headRowFits(f, value)) throw new Error(`unknown ${key}: ${value}`);
+    if (value === f.default) delete person[key];
+    else person[key] = value;
+    return person;
+  }
+
+  static farmOpacityStep(now, direction) {
+    const f = Settings.HEAD_ROW.herd_row_opacity;
+    return Math.min(f.max, Math.max(f.min, now + direction * f.step));
+  }
+
   init(_props, cx) {
     const asked = props()?.section;
     this.section = SECTIONS.some((s) => s.id === asked) ? asked : "look";
@@ -1008,7 +1038,27 @@ export default class Settings extends View {
       .child(this.heading(t, "Farm"))
       .child(row("own_md_open", "Your own .md files", "A cmd-click on a path from this machine: show it in Herdr's own window, or hand it to the system's editor (own_md_open in settings.json)."))
       .child(row("other_md_open", "Files from another machine", "A cmd-click on a path from another machine: read and show it in Herdr's window, or open it in VS Code over ssh (other_md_open in settings.json)."))
-      .child(this.download(t));
+      .child(this.download(t))
+      .child(this.headRow(t));
+  }
+
+  // What a head's row in the Herd panel shows: the account number, the reasoning level, how strong the captions are drawn.
+  headRow(t) {
+    const r = this.constructor.farmHeadRow(this.person);
+    const set = (key, value) => (_e, cx) => this.change((q) => this.constructor.farmHeadRowSet(q, key, value), cx);
+    const step = (id, label, direction) => this.button(t, id, label, (_e, cx) => this.change((q) => this.constructor.farmHeadRowSet(q, "herd_row_opacity", this.constructor.farmOpacityStep(r.herd_row_opacity, direction)), cx));
+    return v_flex()
+      .w_full()
+      .child(this.heading(t, "Head row"))
+      .child(this.row(t, "Account number", "The number of the account a head runs on, before its model (herd_row_account in settings.json).",
+        this.toggle(t, "st-herd_row_account", r.herd_row_account, set("herd_row_account", !r.herd_row_account))))
+      .child(this.row(t, "Reasoning level", "The level a head's last answer ran at, after its model; Claude heads only (herd_row_effort in settings.json).",
+        this.toggle(t, "st-herd_row_effort", r.herd_row_effort, set("herd_row_effort", !r.herd_row_effort))))
+      .child(this.row(t, "Caption strength", "How strong the account, model and level are drawn; lower is paler (herd_row_opacity in settings.json).",
+        h_flex().gap(8).items_center()
+          .child(step("st-herd_row_opacity-less", "−", -1))
+          .child(div().w(44).text_size(13).text_color(t.foreground).child(`${r.herd_row_opacity}%`))
+          .child(step("st-herd_row_opacity-more", "+", 1))));
   }
 
   saveLimit(cx) {
