@@ -871,6 +871,11 @@ fn opt_str(v: Option<&HostValue>, key: &str) -> Option<String> {
 const EXEC_LIMIT: Duration = Duration::from_secs(30);
 const EXEC_MAX: Duration = Duration::from_secs(600);
 const EXEC_OUTPUT: u64 = 8 << 20;
+// What `hc exec --json` may print for a run on another machine: the core keeps 8 MiB of stdout and 1 MiB of
+// stderr and sends both as base64, a third bigger, inside one JSON line.
+const CORE_STDOUT: u64 = 8 << 20;
+const CORE_STDERR: u64 = 1 << 20;
+const REMOTE_ANSWER: u64 = (CORE_STDOUT + CORE_STDERR).div_ceil(3) * 4 + (64 << 10);
 
 fn exec_limit(options: Option<&HostValue>) -> Result<Duration, HostError> {
     match options.and_then(|o| o.get("timeout")) {
@@ -882,6 +887,19 @@ fn exec_limit(options: Option<&HostValue>) -> Result<Duration, HostError> {
 }
 
 pub(crate) fn run_blocking(command: &str, args: &[String], cwd: Option<String>, limit: Duration) -> Result<(i32, String, String), String> {
+    run_blocking_capped(command, args, cwd, limit, EXEC_OUTPUT)
+}
+
+/// What a program wrote, up to `cap` bytes; the rest is drained and dropped.
+fn read_capped(mut r: impl std::io::Read, cap: u64) -> String {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    let _ = (&mut r).take(cap).read_to_end(&mut buf);
+    let _ = std::io::copy(&mut r, &mut std::io::sink());
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn run_blocking_capped(command: &str, args: &[String], cwd: Option<String>, limit: Duration, cap: u64) -> Result<(i32, String, String), String> {
     use std::io::Read;
     // The core may have no `hc` link beside it (a Windows zip has only herdr-core.exe).
     let program = if command == "hc" { crate::core_bin::path() } else { PathBuf::from(command) };
@@ -894,15 +912,7 @@ pub(crate) fn run_blocking(command: &str, args: &[String], cwd: Option<String>, 
         .spawn()
         .map_err(|e| format!("cannot run {command}: {e}"))?;
     // Bounded: a chatty command can't fill memory; the rest is drained and dropped.
-    let drain = |r: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let mut r = r;
-            let _ = (&mut r).take(EXEC_OUTPUT).read_to_end(&mut buf);
-            let _ = std::io::copy(&mut r, &mut std::io::sink());
-            String::from_utf8_lossy(&buf).into_owned()
-        })
-    };
+    let drain = |r: Box<dyn Read + Send>| std::thread::spawn(move || read_capped(r, cap));
     let out = drain(Box::new(child.stdout.take().unwrap()));
     let err = drain(Box::new(child.stderr.take().unwrap()));
     let start = std::time::Instant::now();
@@ -936,8 +946,8 @@ fn run_remote_with_limit(machine: &str, command: &str, args: &[String], cwd: Opt
     hc_args.push(command.into());
     hc_args.extend(args.iter().cloned());
     // Let the remote timeout end the program and deliver its result before the wrapper expires.
-    let (_, out, err) = run_blocking("hc", &hc_args, None, limit + Duration::from_secs(5))?;
-    let v: Value = serde_json::from_str(out.trim()).or_else(|_| serde_json::from_str(err.trim())).map_err(|_| format!("hc exec: {}", err.trim()))?;
+    let (_, out, err) = run_blocking_capped("hc", &hc_args, None, limit + Duration::from_secs(5), REMOTE_ANSWER)?;
+    let v = remote_answer(&out, &err)?;
     if let Some(e) = v.get("error") {
         return Err(e.get("message").and_then(Value::as_str).unwrap_or("hc exec failed").to_owned());
     }
@@ -947,6 +957,17 @@ fn run_remote_with_limit(machine: &str, command: &str, args: &[String], cwd: Opt
     let bytes = |k: &str| base64::engine::general_purpose::STANDARD.decode(v.get(k).and_then(Value::as_str).unwrap_or_default()).map_err(|e| e.to_string());
     let code = v.get("code").and_then(Value::as_i64).map_or(-1, |c| c as i32);
     Ok((code, bytes("stdout")?, bytes("stderr")?))
+}
+
+/// The JSON `hc exec --json` printed, from its stdout or its stderr.
+fn remote_answer(out: &str, err: &str) -> Result<Value, String> {
+    serde_json::from_str(out.trim()).or_else(|_| serde_json::from_str(err.trim())).map_err(|_| {
+        if out.len() as u64 >= REMOTE_ANSWER {
+            format!("hc exec: the answer was cut at {REMOTE_ANSWER} bytes")
+        } else {
+            format!("hc exec: {}", err.trim())
+        }
+    })
 }
 
 /// The agents a machine can start (`knownAgents()`), asked at most once a minute.
@@ -1780,6 +1801,26 @@ mod tests {
         let (code, stdout, stderr) = run_blocking("hc", &["ls".into()], None, Duration::from_secs(5)).unwrap();
         assert_eq!((code, stdout.trim()), (0, "the chosen core: ls"), "{stderr}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_remote_answer_as_big_as_the_core_sends_is_read_whole() {
+        use base64::Engine;
+        let b64 = |n: usize| base64::engine::general_purpose::STANDARD.encode(vec![b'x'; n]);
+        let answer = serde_json::json!({"code": 0, "ms": 1, "signal": null, "timed_out": false, "truncated": false,
+            "stdout": b64(8 << 20), "stderr": b64(1 << 20)}).to_string();
+        let out = read_capped(std::io::Cursor::new(answer.into_bytes()), REMOTE_ANSWER);
+        let v = remote_answer(&out, "").unwrap();
+        assert_eq!(v["stdout"].as_str().map(str::len), Some(b64(8 << 20).len()));
+    }
+
+    #[test]
+    fn a_remote_answer_cut_short_says_so_and_a_refusal_keeps_its_words() {
+        let cut = format!("{{\"stdout\":\"{}", "A".repeat(REMOTE_ANSWER as usize));
+        let error = remote_answer(&cut, "").unwrap_err();
+        assert!(error.contains("cut") && error.contains(&REMOTE_ANSWER.to_string()), "{error}");
+        let error = remote_answer("", "no such machine").unwrap_err();
+        assert_eq!(error, "hc exec: no such machine");
     }
 
     #[cfg(unix)]
