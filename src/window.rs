@@ -1921,12 +1921,21 @@ impl AppWindow {
                 continue;
             }
             // Shown as seen now, not after the core's round trip.
+            let read = a.seen_turn;
             changed |= self.model.set_turn(&addr, turn, Some(turn));
             self.written_seen.insert(addr.clone(), turn);
             let core = self.core.clone();
             cx.spawn(async move |this, cx| {
-                let params = json!({ "terminal": addr, "labels": { "herdr.seen": turn.to_string() } });
-                let Err(e) = cx.background_executor().spawn(async move { core.call("terminal.label", params) }).await else { return };
+                let conditional = seen_mark_params(&addr, turn, read);
+                let unconditional = json!({ "terminal": addr, "labels": { "herdr.seen": turn.to_string() } });
+                let written = cx.background_executor().spawn(async move {
+                    match core.call("terminal.label_if", conditional) {
+                        // A core without the operation takes the write every client used before it.
+                        Err(e) if needs_unconditional_fallback(&e) => core.call("terminal.label", unconditional),
+                        result => result,
+                    }
+                }).await;
+                let Err(e) = written else { return };
                 tracing::warn!("seen label for {addr}: {e:#}");
                 let _ = this.update(cx, |this, _| {
                     if this.written_seen.get(&addr) == Some(&turn) {
@@ -6394,6 +6403,24 @@ fn reconcile_core_update_error(dismissed: &mut Option<String>, core: &crate::upd
     }
 }
 
+/// The conditional seen-mark request: the opened turn written against the value this client
+/// last saw (`None`: no mark carried — absence is the expectation, not zero). Core refuses a
+/// stale smaller mark instead of letting it lower `herdr.seen`.
+fn seen_mark_params(addr: &str, turn: u64, read: Option<u64>) -> Value {
+    json!({
+        "terminal": addr,
+        "labels": { "herdr.seen": turn.to_string() },
+        "expected": { "herdr.seen": read.map(|seen| json!(seen.to_string())).unwrap_or(Value::Null) },
+    })
+}
+
+/// Whether a failed mark write meets a core without the operation — `unknown_method` locally,
+/// or `needs_update` from forwarding to an older machine — which takes the unconditional write.
+/// A conflict is not such a case: the mark moved, and the next pass reads the fresh value.
+fn needs_unconditional_fallback(err: &anyhow::Error) -> bool {
+    matches!(crate::hc::error_kind(err), Some("unknown_method") | Some("needs_update"))
+}
+
 /// What a notice calls a machine: its connection name; this one by the name its person gave it (`machine.alias`), else "This machine".
 fn machine_label(machine: &str, alias: Option<&str>) -> String {
     if !machine.is_empty() {
@@ -10171,5 +10198,29 @@ export default class Probe extends View { render() { return div().child("probe")
             "popup lost its left margin: left = {:?}",
             bounds.left(),
         );
+    }
+
+    #[test]
+    fn a_seen_mark_requests_the_value_that_was_read() {
+        use serde_json::json;
+        let params = super::seen_mark_params("t7", 8, Some(6));
+        assert_eq!(params["terminal"], json!("t7"));
+        assert_eq!(params["labels"]["herdr.seen"], json!("8"));
+        assert_eq!(params["expected"]["herdr.seen"], json!("6"));
+        // No mark carried yet: absence is the expectation, not zero.
+        let joining = super::seen_mark_params("t7", 3, None);
+        assert!(joining["expected"]["herdr.seen"].is_null(), "{joining}");
+    }
+
+    #[test]
+    fn only_a_core_without_the_operation_triggers_the_fallback() {
+        use serde_json::json;
+        let of_kind = |kind: &str| anyhow::Error::new(crate::hc::RpcError(json!({"data": {"kind": kind}})));
+        assert!(super::needs_unconditional_fallback(&of_kind("unknown_method")));
+        assert!(super::needs_unconditional_fallback(&of_kind("needs_update")));
+        // A conflict means the mark moved: recompute from the record stream, never rewrite blind.
+        assert!(!super::needs_unconditional_fallback(&of_kind("conflict")));
+        assert!(!super::needs_unconditional_fallback(&of_kind("not_found")));
+        assert!(!super::needs_unconditional_fallback(&anyhow::anyhow!("no reply from core")));
     }
 }
