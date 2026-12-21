@@ -3,3 +3,7 @@
 /.brain
 /AGENTS.local.md
 /node_modules
+
+# Editor hints gpui-shell writes next to a mod
+defaults/mods/**/gpui-kit.d.ts
+defaults/mods/**/jsconfig.json
