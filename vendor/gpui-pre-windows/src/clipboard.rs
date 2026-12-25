@@ -342,11 +342,34 @@ fn gpui_to_image_format(value: ImageFormat) -> Option<image::ImageFormat> {
     }
 }
 
+const CLIPBOARD_OPEN_ATTEMPTS: u32 = 10;
+const CLIPBOARD_OPEN_PAUSE: std::time::Duration = std::time::Duration::from_millis(5);
+
+fn open_with_retry(
+    attempts: u32,
+    pause: std::time::Duration,
+    mut open: impl FnMut() -> windows::core::Result<()>,
+) -> windows::core::Result<()> {
+    let mut left = attempts.max(1);
+    loop {
+        match open() {
+            Ok(()) => return Ok(()),
+            Err(e) if left == 1 => return Err(e),
+            Err(_) => {
+                left -= 1;
+                std::thread::sleep(pause);
+            }
+        }
+    }
+}
+
 struct ClipboardGuard;
 
 impl ClipboardGuard {
     fn open() -> Option<Self> {
-        match unsafe { OpenClipboard(None) } {
+        // HERDR: clipboard watchers open it right after each copy; retry like Chromium and arboard.
+        let open = || unsafe { OpenClipboard(None) };
+        match open_with_retry(CLIPBOARD_OPEN_ATTEMPTS, CLIPBOARD_OPEN_PAUSE, open) {
             Ok(()) => Some(Self),
             Err(e) => {
                 log::error!("Failed to open clipboard: {e}");
@@ -399,4 +422,25 @@ impl Drop for LockedGlobal {
 pub(crate) fn read_raw_clipboard_text() -> Option<String> {
     let _clip = ClipboardGuard::open()?;
     get_clipboard_string(CF_UNICODETEXT.0 as u32)
+}
+
+#[cfg(test)]
+mod open_retry_tests {
+    // HERDR: a clipboard another program holds for a moment must still open.
+    #[test]
+    fn a_clipboard_busy_for_a_moment_still_opens() {
+        let mut busy = 2;
+        let mut tries = 0;
+        let opened = super::open_with_retry(10, std::time::Duration::ZERO, || {
+            tries += 1;
+            if busy > 0 {
+                busy -= 1;
+                Err(windows::core::Error::empty())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(opened.is_ok());
+        assert_eq!(tries, 3);
+    }
 }
